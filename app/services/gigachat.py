@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+import asyncio
+import ssl
+import time
+import uuid
+from typing import Any
+
+import httpx
+
+from app.config import get_settings
+
+
+class GigaChatError(RuntimeError):
+    pass
+
+
+class GigaChatClient:
+    """Small REST client using the official GigaChat OAuth + chat completions API."""
+
+    def __init__(self) -> None:
+        self.settings = get_settings()
+        self._access_token = ""
+        self._token_expires_at = 0.0
+        self._lock = asyncio.Lock()
+        self._ssl_context: ssl.SSLContext | bool | None = None
+
+    def _get_ssl_verify(self) -> ssl.SSLContext | bool:
+        if not self.settings.gigachat_verify_ssl:
+            return False
+        if self._ssl_context is None:
+            # Preserve the default system/public CA store and add the supplied Russian root CA.
+            context = ssl.create_default_context()
+            ca_file = self.settings.gigachat_ca_bundle_file
+            if ca_file:
+                try:
+                    context.load_verify_locations(cafile=ca_file)
+                except (OSError, ssl.SSLError) as exc:
+                    raise GigaChatError(
+                        f"Не удалось загрузить корневой сертификат GigaChat '{ca_file}': {exc}"
+                    ) from exc
+            self._ssl_context = context
+        return self._ssl_context
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.settings.gigachat_api_key)
+
+    async def _get_access_token(self, timeout_seconds: float | None = None) -> str:
+        async with self._lock:
+            if self._access_token and time.time() < self._token_expires_at - 60:
+                return self._access_token
+            if not self.configured:
+                raise GigaChatError("GIGACHAT_API_KEY не задан в .env")
+
+            key = self.settings.gigachat_api_key
+            authorization = key if key.lower().startswith('basic ') else f"Basic {key}"
+            headers = {
+                "Authorization": authorization,
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Accept": "application/json",
+                "RqUID": str(uuid.uuid4()),
+            }
+            data = {"scope": self.settings.gigachat_scope}
+            request_timeout = timeout_seconds or self.settings.model_timeout_seconds
+            async with httpx.AsyncClient(timeout=request_timeout, verify=self._get_ssl_verify()) as client:
+                response = await client.post(self.settings.gigachat_oauth_url, headers=headers, data=data)
+                if response.is_error:
+                    raise GigaChatError(f"GigaChat OAuth вернул {response.status_code}: {response.text[:400]}")
+                body = response.json()
+            token = body.get('access_token')
+            if not token:
+                raise GigaChatError("GigaChat OAuth не вернул access_token")
+            self._access_token = token
+            expires_at = body.get('expires_at')
+            # GigaChat may return a Unix timestamp in milliseconds or seconds.
+            if isinstance(expires_at, (int, float)):
+                expiry = float(expires_at) / 1000 if expires_at > 10_000_000_000 else float(expires_at)
+                self._token_expires_at = expiry
+            else:
+                self._token_expires_at = time.time() + 25 * 60
+            return token
+
+    async def complete(
+        self,
+        prompt: str,
+        temperature: float = 0.2,
+        max_tokens: int = 1300,
+        timeout_seconds: float | None = None,
+    ) -> str:
+        token = await self._get_access_token(timeout_seconds=timeout_seconds)
+        body: dict[str, Any] = {
+            "model": self.settings.gigachat_model,
+            "messages": [
+                {"role": "system", "content": (
+                    "Ты помощник по чтению страховых документов. Опирайся только на переданный текст и источники. "
+                    "Не придумывай условия. Разделяй найденное в полисе и общие сведения. "
+                    "При отсутствии данных говори об этом. Это не юридическое заключение. Отвечай по-русски."
+                )},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": False,
+        }
+        url = f"{self.settings.gigachat_api_base}/chat/completions"
+        request_timeout = timeout_seconds or self.settings.model_timeout_seconds
+        async with httpx.AsyncClient(timeout=request_timeout, verify=self._get_ssl_verify()) as client:
+            response = await client.post(url, headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"}, json=body)
+            if response.is_error:
+                raise GigaChatError(f"GigaChat API вернул {response.status_code}: {response.text[:500]}")
+            payload = response.json()
+        try:
+            return payload['choices'][0]['message']['content'].strip()
+        except (KeyError, IndexError, TypeError) as exc:
+            raise GigaChatError("Неожиданный формат ответа GigaChat") from exc
+
+    async def probe(self) -> str:
+        """Send a minimal real completion request to verify OAuth and the chat API."""
+        timeout = min(
+            self.settings.model_timeout_seconds,
+            getattr(self.settings, "gigachat_probe_timeout_seconds", 10.0),
+        )
+        response = await self.complete(
+            "Это проверка доступности сервиса. Ответь одним словом: OK.",
+            temperature=0,
+            max_tokens=8,
+            timeout_seconds=timeout,
+        )
+        if not response.strip():
+            raise GigaChatError("GigaChat API вернул пустой ответ на пробный запрос")
+        return response
