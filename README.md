@@ -1,5 +1,7 @@
 # Полис.Понятно — разбор страховых полисов
 
+![](image.png)
+
 Учебный MVP по исходному слайду «Страховой разбор»: FastAPI + HTML, PDF parsing (pypdf), LangGraph workflow, GigaChat API, RAG на ChromaDB, аудит недостающих условий, симуляция страховых событий и pytest.
 
 ## Возможности
