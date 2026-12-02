@@ -1,0 +1,283 @@
+let currentAnalysisId = null;
+let currentAnalysis = null;
+let selectedScenario = '';
+
+const $ = (id) => document.getElementById(id);
+const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+const asText = (value) => Array.isArray(value) ? value.join('\n') : String(value ?? '');
+
+// Render a safe Markdown subset. All source text is HTML-escaped first; only
+// generated tags and http(s)/same-origin links are inserted into the page.
+function markdownInline(source) {
+  let text = escapeHtml(source);
+  const codeTokens = [];
+  text = text.replace(/`([^`]+)`/g, (_m, code) => {
+    const token = `@@INLINE_CODE_${codeTokens.length}@@`;
+    codeTokens.push(`<code>${code}</code>`);
+    return token;
+  });
+  text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+|\/[^\s)]*)\)/g, (_m, label, href) => {
+    return `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+  });
+  text = text.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/__(.+?)__/g, '<strong>$1</strong>')
+    .replace(/~~(.+?)~~/g, '<del>$1</del>')
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+  codeTokens.forEach((html, index) => { text = text.replace(`@@INLINE_CODE_${index}@@`, html); });
+  return text;
+}
+
+function markdownToHtml(markdown) {
+  const lines = String(markdown ?? '').replace(/\r\n?/g, '\n').split('\n');
+  const output = [];
+  let paragraph = [];
+  let listType = null;
+  let listItems = [];
+  const flushParagraph = () => {
+    if (paragraph.length) { output.push(`<p>${paragraph.map(markdownInline).join('<br>')}</p>`); paragraph = []; }
+  };
+  const flushList = () => {
+    if (listItems.length) {
+      const tag = listType === 'ol' ? 'ol' : 'ul';
+      output.push(`<${tag}>${listItems.map(item => `<li>${markdownInline(item)}</li>`).join('')}</${tag}>`);
+      listItems = []; listType = null;
+    }
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^\s*```/.test(line)) {
+      flushParagraph(); flushList();
+      const code = [];
+      i++;
+      while (i < lines.length && !/^\s*```/.test(lines[i])) { code.push(lines[i]); i++; }
+      output.push(`<pre><code>${escapeHtml(code.join('\n'))}</code></pre>`);
+      continue;
+    }
+    if (!line.trim()) { flushParagraph(); flushList(); continue; }
+    const heading = line.match(/^\s*(#{1,4})\s+(.+)$/);
+    if (heading) { flushParagraph(); flushList(); const level = heading[1].length; output.push(`<h${level}>${markdownInline(heading[2])}</h${level}>`); continue; }
+    if (/^\s*(---+|\*\*\*|___)\s*$/.test(line)) { flushParagraph(); flushList(); output.push('<hr>'); continue; }
+    const bullet = line.match(/^\s*[-*+]\s+(.+)$/);
+    const ordered = line.match(/^\s*\d+[.)]\s+(.+)$/);
+    if (bullet || ordered) {
+      flushParagraph();
+      const type = ordered ? 'ol' : 'ul';
+      if (listType && listType !== type) flushList();
+      listType = type; listItems.push((bullet || ordered)[1]);
+      continue;
+    }
+    const quote = line.match(/^\s*>\s?(.*)$/);
+    if (quote) { flushParagraph(); flushList(); output.push(`<blockquote>${markdownInline(quote[1])}</blockquote>`); continue; }
+    if (/^\s*\|.*\|\s*$/.test(line)) {
+      flushParagraph(); flushList();
+      const rows = [line];
+      while (i + 1 < lines.length && /^\s*\|.*\|\s*$/.test(lines[i + 1])) rows.push(lines[++i]);
+      const cells = rows.map(row => row.trim().replace(/^\||\|$/g, '').split('|').map(cell => cell.trim()));
+      const isSeparator = row => row.every(cell => /^:?-{3,}:?$/.test(cell));
+      const hasHeader = cells.length > 1 && isSeparator(cells[1]);
+      const header = hasHeader ? cells[0] : null;
+      const body = hasHeader ? cells.slice(2) : cells;
+      output.push(`<div class="markdown-table-wrap"><table>${header ? `<thead><tr>${header.map(c => `<th>${markdownInline(c)}</th>`).join('')}</tr></thead>` : ''}<tbody>${body.map(row => `<tr>${row.map(c => `<td>${markdownInline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+      continue;
+    }
+    flushList(); paragraph.push(line);
+  }
+  flushParagraph(); flushList();
+  return output.join('');
+}
+
+function renderMarkdown(element, markdown) {
+  element.classList.add('markdown-body');
+  element.innerHTML = markdownToHtml(markdown);
+}
+
+async function fetchJson(url, options = {}) {
+  const response = await fetch(url, options);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.detail || data.message || `Ошибка ${response.status}`);
+  return data;
+}
+
+function showLoading(loading) {
+  $('analysisLoading').hidden = !loading;
+  document.querySelectorAll('.analyze-sample').forEach(btn => btn.disabled = loading);
+  $('pdfInput').disabled = loading;
+}
+
+function formatValue(value) {
+  if (Array.isArray(value)) return value.join('\n');
+  return String(value ?? '');
+}
+
+function renderAnalysis(data) {
+  currentAnalysis = data;
+  currentAnalysisId = data.analysis_id;
+  $('results').hidden = false;
+  $('resultTitle').textContent = data.file_name || 'Полис разобран';
+  $('resultMeta').textContent = `${data.page_count ? data.page_count + ' стр. · ' : ''}извлечено ${Object.values(data.fields || {}).filter(Boolean).length} из ${Object.keys(data.fields || {}).length} типов условий`;
+  $('aiBadge').textContent = data.ai_enabled ? 'GigaChat · ответ API' : 'Локальный анализ';
+  $('aiBadge').classList.toggle('local', !data.ai_enabled);
+  const warning = $('aiWarning');
+  warning.hidden = !data.ai_warning;
+  warning.textContent = data.ai_warning || '';
+  renderMarkdown($('narrative'), data.narrative || 'Не удалось подготовить сводку.');
+
+  const labels = {
+    policy_number:'Номер полиса', insurance_type:'Вид страхования', insurer:'Страховщик', policyholder:'Страхователь', insured:'Объект / застрахованное лицо',
+    insurance_sum:'Страховая сумма / лимит', premium:'Страховая премия', deductible:'Франшиза', term:'Срок действия', territory:'Территория',
+    covered_risks:'Что покрывается', exclusions:'Исключения', claim_procedure:'Порядок обращения', claim_deadline:'Срок уведомления', documents:'Документы для выплаты'
+  };
+  const fields = data.fields || {};
+  const keys = Object.keys(labels);
+  const found = keys.filter(k => fields[k] && fields[k].value);
+  $('fieldCounter').textContent = `${found.length} / ${keys.length}`;
+  $('fieldsGrid').innerHTML = keys.map(key => {
+    const item = fields[key];
+    const value = item ? formatValue(item.value) : 'Не найдено в извлечённом тексте';
+    const evidence = item?.evidence ? `<details class="field-evidence"><summary>Фрагмент из полиса</summary><p>${escapeHtml(item.evidence)}</p></details>` : '';
+    return `<article class="field-item ${item ? '' : 'missing'}"><div class="field-label">${escapeHtml(labels[key])}</div><div class="field-value">${escapeHtml(value)}</div>${evidence}</article>`;
+  }).join('');
+
+  const audit = data.audit || {};
+  const pct = Number(audit.completeness || 0);
+  $('auditScore').textContent = `${pct}%`;
+  $('auditProgressBar').style.width = `${pct}%`;
+  $('auditCaption').textContent = `Найдено ${audit.found || 0} из ${audit.checked || 0} контрольных блоков. Незаполненные пункты — поводы проверить полный комплект документов, а не автоматические нарушения.`;
+  $('auditNote').textContent = audit.note || '';
+  const gaps = audit.gaps || [];
+  $('gapsList').innerHTML = gaps.length ? gaps.map(gap => `<div class="gap-item"><span class="gap-dot"></span><div><b>${escapeHtml(gap.label)}</b><p>${escapeHtml(gap.why)} ${escapeHtml(gap.recommendation || '')}</p></div><span class="severity">${escapeHtml(gap.severity || 'проверить')}</span></div>`).join('') : '<div class="audit-footnote">По контрольному списку незаполненных блоков не обнаружено. Всё равно проверьте приложения и полные правила.</div>';
+
+  const scenarios = data.scenarios || [];
+  $('scenarioChips').innerHTML = scenarios.map((s, i) => `<button type="button" class="scenario-chip ${i === 0 ? 'active' : ''}" data-event="${escapeHtml(s)}">${escapeHtml(['ДТП','Угон','Залив / протечка','Пожар','Медицинский случай'][i] || `Сценарий ${i+1}`)}</button>`).join('');
+  selectedScenario = scenarios[0] || '';
+  $('customEvent').value = '';
+  $('simulationResult').hidden = true;
+  $('answerResult').hidden = true;
+  $('results').scrollIntoView({behavior:'smooth', block:'start'});
+}
+
+async function analyzeSample(id) {
+  showLoading(true);
+  try {
+    const data = await fetchJson(`/api/analyze/sample/${encodeURIComponent(id)}`, {method:'POST'});
+    renderAnalysis(data);
+  } catch (error) {
+    alert(error.message);
+  } finally { showLoading(false); }
+}
+
+document.querySelectorAll('.analyze-sample').forEach(btn => btn.addEventListener('click', () => analyzeSample(btn.dataset.id)));
+
+$('pdfInput').addEventListener('change', async (event) => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  $('selectedFile').textContent = `${file.name} · ${(file.size / 1024 / 1024).toFixed(2)} МБ`;
+  showLoading(true);
+  try {
+    const form = new FormData(); form.append('file', file);
+    const data = await fetchJson('/api/analyze', {method:'POST', body:form});
+    renderAnalysis(data);
+  } catch (error) { alert(error.message); }
+  finally { showLoading(false); event.target.value = ''; }
+});
+
+const dropZone = $('dropZone');
+dropZone.addEventListener('dragover', e => {e.preventDefault(); dropZone.classList.add('dragover');});
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault(); dropZone.classList.remove('dragover');
+  const file = e.dataTransfer.files?.[0];
+  if (!file) return;
+  const input = $('pdfInput');
+  const transfer = new DataTransfer(); transfer.items.add(file); input.files = transfer.files;
+  input.dispatchEvent(new Event('change', {bubbles:true}));
+});
+
+$('scenarioChips').addEventListener('click', (event) => {
+  const button = event.target.closest('.scenario-chip');
+  if (!button) return;
+  document.querySelectorAll('.scenario-chip').forEach(el => el.classList.remove('active'));
+  button.classList.add('active');
+  selectedScenario = button.dataset.event || '';
+  $('customEvent').value = '';
+});
+
+$('runSimulation').addEventListener('click', async () => {
+  if (!currentAnalysisId) return alert('Сначала разберите полис.');
+  const eventText = $('customEvent').value.trim() || selectedScenario;
+  if (eventText.length < 5) return alert('Опишите страховое событие.');
+  const btn = $('runSimulation'); btn.disabled = true; btn.textContent = 'Проверяем…';
+  try {
+    const data = await fetchJson('/api/simulate', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({analysis_id:currentAnalysisId, event:eventText})});
+    const resultBox = $('simulationResult'); resultBox.hidden = false;
+    if (data.result) {
+      renderMarkdown(resultBox, data.result);
+    } else {
+      const markdown = [
+        data.ai_warning ? `> ⚠️ ${data.ai_warning}` : '',
+        `### ${data.status || 'Результат'}`,
+        data.explanation || '',
+        `**Покрытие:** ${data.relevant_coverage || 'Не найдено'}`,
+        `**Исключения:** ${data.relevant_exclusions || 'Не найдено'}`,
+        '**Что сделать дальше:**',
+        ...(data.next_steps || []).map(step => `- ${step}`),
+        data.disclaimer || ''
+      ].filter(Boolean).join('\n\n');
+      renderMarkdown(resultBox, markdown);
+    }
+  } catch (error) { alert(error.message); }
+  finally { btn.disabled = false; btn.innerHTML = 'Проверить сценарий <span>→</span>'; }
+});
+
+$('askForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!currentAnalysisId) return alert('Сначала разберите полис.');
+  const question = $('questionInput').value.trim(); if (!question) return;
+  const box = $('answerResult'); box.hidden = false; box.textContent = 'Ищем ответ в полисе и справочных материалах…';
+  try {
+    const data = await fetchJson('/api/ask', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({analysis_id:currentAnalysisId, question})});
+    const answerParts = [data.answer || 'Ответ не найден.'];
+    if (data.sources?.length) answerParts.push('**Источники:**\n' + data.sources.map(source => `- [${source.source}](${source.url})`).join('\n'));
+    if (!data.ai_enabled) answerParts.push(`> ⚠️ ${data.ai_warning || '[Локальный режим без GigaChat]'}`);
+    renderMarkdown(box, answerParts.join('\n\n'));
+  } catch (error) { box.textContent = error.message; }
+});
+
+async function loadStatus() {
+  try {
+    const data = await fetchJson('/api/health');
+    const status = $('systemStatus');
+    const probe = data.gigachat_probe || {};
+    const label = data.gigachat_available ? 'GigaChat: API доступен' : (data.gigachat_configured ? 'GigaChat: API недоступен' : 'GigaChat: локальный режим');
+    status.innerHTML = `<i></i>${escapeHtml(label)}`;
+    status.title = probe.message || 'Статус GigaChat API';
+    status.classList.toggle('offline', !data.gigachat_available);
+    const warning = $('startupWarning');
+    if (data.gigachat_available) {
+      warning.hidden = true;
+      warning.textContent = '';
+    } else if (!data.gigachat_configured) {
+      warning.hidden = false;
+      warning.textContent = 'GigaChat API-ключ не задан в .env. Сервис работает в локальном режиме; добавьте GIGACHAT_API_KEY и перезапустите приложение для подключения модели.';
+    } else if (probe.status === 'unavailable') {
+      warning.hidden = false;
+      warning.textContent = `Пробный запрос к GigaChat API не прошёл: ${probe.message || 'неизвестная ошибка'}. Для анализа будет использоваться локальный режим.`;
+    } else {
+      warning.hidden = true;
+    }
+  } catch (e) { $('systemStatus').textContent = 'сервис недоступен'; }
+}
+
+async function loadMetrics() {
+  try {
+    const data = await fetchJson('/api/metrics');
+    const pct = v => `${Math.round(Number(v || 0) * 100)}%`;
+    $('metricItems').innerHTML = `
+      <div class="metric-row"><label>Precision извлечения</label><b>${pct(data.extraction_precision)}</b><small>Цель ≥ ${pct(data.targets.extraction_precision)} · TP / (TP + FP)</small></div>
+      <div class="metric-row"><label>Согласие симуляции</label><b>${pct(data.simulation_agreement)}</b><small>Цель ≥ ${pct(data.targets.simulation_agreement)} · тестовые сценарии</small></div>
+      <div class="metric-row"><label>Охват аудита к baseline</label><b>+${data.audit_gap_gain_percent}%</b><small>Цель ≥ ${data.targets.audit_gap_gain_percent}% · расширенный чек-лист</small></div>`;
+    $('metricBenchmark').textContent = `Набор: ${data.benchmark}. TP ${data.counts.tp}, FP ${data.counts.fp}, FN ${data.counts.fn}; сценариев ${data.counts.scenario_correct}/${data.counts.scenario_total}.`;
+  } catch (e) { $('metricItems').textContent = 'Метрики временно недоступны.'; }
+}
+
+loadStatus(); loadMetrics();

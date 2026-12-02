@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#102c35">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <title>{{ app_name }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Полис. Понятно — главная">
+      <span class="brand-mark">П</span>
+      <span><b>полис<span>.</span>понятно</b><small>INSURTECH · POLICY AUDITOR</small></span>
+    </a>
+    <div class="top-actions">
+      <span id="systemStatus" class="status-pill"><i></i> проверка сервисов…</span>
+      <a class="docs-link" href="#sources">Источники и методика <span>↗</span></a>
+    </div>
+  </header>
+
+  <main class="page-shell">
+    <div id="startupWarning" class="startup-warning" role="status" hidden></div>
+    <section class="hero">
+      <div class="hero-copy">
+        <div class="eyebrow"><span class="eyebrow-line"></span> ЦИФРОВОЙ АУДИТОР СТРАХОВЫХ ДОГОВОРОВ</div>
+        <h1>Поймите свой полис.<br><em>До того, как он понадобится.</em></h1>
+        <p>Загрузите PDF или выберите учебный пример. Сервис выделит покрытие, лимиты, франшизу и исключения, покажет недостающие условия и смоделирует страховые события.</p>
+        <div class="hero-tags"><span>PDF → понятные условия</span><span>RAG · LangGraph</span><span>GigaChat API</span></div>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
+        <div class="document-art"><div class="doc-top"><span>POLICY</span><span class="doc-check">✓</span></div><div class="doc-line long"></div><div class="doc-line"></div><div class="doc-line mid"></div><div class="doc-divider"></div><div class="doc-line long"></div><div class="doc-line mid"></div><div class="doc-stamp">AUDITED</div></div>
+        <div class="floating-chip chip-a"><span>✓</span> Покрытие</div>
+        <div class="floating-chip chip-b"><span>!</span> Исключения</div>
+      </div>
+    </section>
+
+    <section class="workspace-grid">
+      <div class="main-column">
+        <section class="panel intake-panel" id="start">
+          <div class="section-heading">
+            <div><div class="step-label">ШАГ 01</div><h2>Начните с документа</h2></div>
+            <span class="quiet-note">PDF · до 12 МБ · до 100 страниц</span>
+          </div>
+          <label class="upload-zone" id="dropZone" for="pdfInput">
+            <input id="pdfInput" type="file" accept="application/pdf,.pdf" hidden>
+            <span class="upload-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 16.5v2A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-2"/></svg></span>
+            <strong>Перетащите PDF сюда</strong>
+            <span>или <u>выберите файл на устройстве</u></span>
+            <small id="selectedFile">Принимаются PDF с текстовым слоем. Сканам пока нужен OCR.</small>
+          </label>
+          <div class="or-row"><span></span><small>ИЛИ ВЫБЕРИТЕ ГОТОВЫЙ ПРИМЕР</small><span></span></div>
+          <div class="sample-grid" id="sampleGrid">
+            {% for sample in samples %}
+            <article class="sample-card">
+              <button type="button" class="sample-card-main analyze-sample" data-id="{{ sample.id }}" aria-label="Разобрать учебный полис {{ sample.type }}">
+                <span class="sample-card-top"><span class="sample-type">{{ sample.type }}</span><span class="sample-arrow">↗</span></span>
+                <span class="sample-card-title">{{ sample.title }}</span>
+                <span class="sample-card-description">{{ sample.description }}</span>
+                <span class="sample-card-open">Открыть и разобрать <span>→</span></span>
+              </button>
+              <a href="/api/samples/{{ sample.id }}/download" class="download-link" download aria-label="Скачать PDF {{ sample.type }}">Скачать PDF ↓</a>
+            </article>
+            {% endfor %}
+          </div>
+          <div class="loading-line" id="analysisLoading" hidden><span class="spinner"></span><span>Извлекаем условия, ищем справочные материалы и собираем аудит…</span></div>
+        </section>
+
+        <section class="results" id="results" hidden>
+          <div class="results-head">
+            <div><div class="step-label">РЕЗУЛЬТАТ АНАЛИЗА</div><h2 id="resultTitle">Полис разобран</h2><p id="resultMeta"></p></div>
+            <span class="ai-badge local" id="aiBadge">Ожидание GigaChat</span>
+          </div>
+          <div id="aiWarning" class="ai-warning" role="status" hidden></div>
+          <section class="panel summary-panel">
+            <div class="panel-title"><span class="title-icon">✳</span><div><h3>Расшифровка простым языком</h3><p>Сводка по найденным в документе условиям</p></div></div>
+            <div id="narrative" class="narrative"></div>
+          </section>
+
+          <section class="panel fields-panel">
+            <div class="section-heading compact"><div><div class="step-label">ИЗВЛЕЧЁННЫЕ УСЛОВИЯ</div><h3>Что удалось найти</h3></div><span class="field-counter" id="fieldCounter">0 / 15</span></div>
+            <div id="fieldsGrid" class="fields-grid"></div>
+          </section>
+
+          <section class="panel audit-panel">
+            <div class="section-heading compact"><div><div class="step-label">АГЕНТ-АУДИТОР «ДЫР»</div><h3>Что стоит перепроверить</h3></div><span class="audit-score" id="auditScore">—</span></div>
+            <div class="audit-progress"><span id="auditProgressBar"></span></div>
+            <p class="audit-caption" id="auditCaption"></p>
+            <div id="gapsList" class="gaps-list"></div>
+            <div class="audit-footnote" id="auditNote"></div>
+          </section>
+
+          <section class="panel simulation-panel" id="simulation">
+            <div class="section-heading compact"><div><div class="step-label">ШАГ 02</div><h3>Симуляция «Что если…»</h3></div><span class="quiet-note">5 сценариев + свой</span></div>
+            <p class="section-intro">Выберите событие и проверьте, какие формулировки договора могут иметь значение. Результат не является решением о выплате.</p>
+            <div class="scenario-chips" id="scenarioChips"></div>
+            <textarea id="customEvent" class="custom-event" rows="2" placeholder="Опишите свой сценарий, например: автомобиль повреждён градом на парковке…"></textarea>
+            <div class="action-row"><button class="primary-button" id="runSimulation">Проверить сценарий <span>→</span></button><span class="micro-hint">Сначала проверяются покрытие и исключения</span></div>
+            <div id="simulationResult" class="simulation-result" hidden></div>
+          </section>
+
+          <section class="panel qa-panel">
+            <div class="section-heading compact"><div><div class="step-label">ВОПРОСЫ К ДОГОВОРУ</div><h3>Спросите о своём полисе</h3></div><span class="quiet-note">RAG + GigaChat</span></div>
+            <form id="askForm" class="ask-form"><input id="questionInput" type="text" maxlength="1200" placeholder="Например: покроет ли полис повреждение от града?" required><button type="submit" class="icon-button" aria-label="Отправить вопрос">→</button></form>
+            <div id="answerResult" class="answer-result" hidden></div>
+          </section>
+        </section>
+      </div>
+
+      <aside class="side-column">
+        <section class="side-card how-card">
+          <div class="step-label">КАК ЭТО РАБОТАЕТ</div>
+          <h3>От сложного текста<br>к ясному решению</h3>
+          <ol class="process-list">
+            <li><span>01</span><div><b>Извлечение</b><p>PDF разбирается на текст и ключевые пункты.</p></div></li>
+            <li><span>02</span><div><b>Объяснение</b><p>Условия переводятся с юридического на человеческий.</p></div></li>
+            <li><span>03</span><div><b>Аудит пробелов</b><p>Ищем неясные лимиты, исключения и порядок выплаты.</p></div></li>
+            <li><span>04</span><div><b>Симуляция</b><p>Проверяем типовые события по тексту полиса.</p></div></li>
+          </ol>
+        </section>
+        <section class="side-card metrics-card">
+          <div class="side-card-head"><div class="step-label">ВАЛИДАЦИЯ + МЕТРИКИ</div><span class="live-dot"></span></div>
+          <h3>Проверка качества</h3>
+          <p class="metrics-subtitle">Контрольный набор встроенных учебных примеров</p>
+          <div id="metricItems" class="metric-items"><div class="metric-skeleton"></div><div class="metric-skeleton"></div><div class="metric-skeleton"></div></div>
+          <div class="metric-note" id="metricBenchmark">Метрики рассчитываются по тестовому набору.</div>
+        </section>
+        <section class="side-card safety-card">
+          <div class="safety-icon">i</div><div><h3>Важно помнить</h3><p>Сервис помогает читать документы, но не подтверждает подлинность полиса и не гарантирует выплату. При настроенном GigaChat текст документа передаётся во внешний API; учитывайте конфиденциальность и персональные данные.</p></div>
+        </section>
+        <section class="side-card tech-card">
+          <div class="step-label">ТЕХНОЛОГИЧЕСКИЙ СТЕК</div>
+          <div class="tech-pills"><span>FastAPI</span><span>LangGraph</span><span>ChromaDB</span><span>GigaChat API</span><span>PyPDF</span><span>RAG</span><span>pytest</span></div>
+        </section>
+      </aside>
+    </section>
+
+    <section class="sources-section" id="sources">
+      <div><div class="step-label">МАТЕРИАЛЫ И ИСТОЧНИКИ</div><h2>На что опирается разбор</h2><p>Нормативные и публичные материалы помогают объяснять структуру договора. Индивидуальные условия всегда сверяются с конкретным полисом и его приложениями.</p></div>
+      <div class="source-links">
+        <a href="https://www.cbr.ru/insurance/common_inf" target="_blank" rel="noopener">Банк России · нормативные акты по страхованию <span>↗</span></a>
+        <a href="https://www.cbr.ru/faq/insh/osago/" target="_blank" rel="noopener">Банк России · вопросы по ОСАГО <span>↗</span></a>
+        <a href="https://www.alfastrah.ru/individuals/auto/kasko/" target="_blank" rel="noopener">АльфаСтрахование · публичные правила КАСКО <span>↗</span></a>
+        <a href="https://cdn.ingos.ru/docs/dms_pravila.pdf" target="_blank" rel="noopener">Ингосстрах · правила ДМС (PDF) <span>↗</span></a>
+        <a href="https://cbr.ru/press/event/?id=14052" target="_blank" rel="noopener">Банк России · ключевой информационный документ <span>↗</span></a>
+      </div>
+    </section>
+    <footer><span>полис<span class="footer-dot">.</span>понятно</span><span>Учебный прототип · Версия 1.0 · 02.12.2026</span><a href="#start">Наверх ↑</a></footer>
+  </main>
+  <script src="{{ url_for('static', path='/app.js') }}" defer></script>
+</body>
+</html>
