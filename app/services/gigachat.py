@@ -42,6 +42,15 @@ class GigaChatClient:
             self._ssl_context = context
         return self._ssl_context
 
+    def _create_http_client(self, timeout_seconds: float | None = None) -> httpx.AsyncClient:
+        """Create an AsyncClient using the configured TLS context and proxy policy."""
+        request_timeout = timeout_seconds or self.settings.model_timeout_seconds
+        return httpx.AsyncClient(
+            timeout=request_timeout,
+            verify=self._get_ssl_verify(),
+            trust_env=self.settings.gigachat_trust_env,
+        )
+
     @property
     def configured(self) -> bool:
         return bool(self.settings.gigachat_api_key)
@@ -62,8 +71,7 @@ class GigaChatClient:
                 "RqUID": str(uuid.uuid4()),
             }
             data = {"scope": self.settings.gigachat_scope}
-            request_timeout = timeout_seconds or self.settings.model_timeout_seconds
-            async with httpx.AsyncClient(timeout=request_timeout, verify=self._get_ssl_verify()) as client:
+            async with self._create_http_client(timeout_seconds=timeout_seconds) as client:
                 response = await client.post(self.settings.gigachat_oauth_url, headers=headers, data=data)
                 if response.is_error:
                     raise GigaChatError(f"GigaChat OAuth вернул {response.status_code}: {response.text[:400]}")
@@ -104,8 +112,7 @@ class GigaChatClient:
             "stream": False,
         }
         url = f"{self.settings.gigachat_api_base}/chat/completions"
-        request_timeout = timeout_seconds or self.settings.model_timeout_seconds
-        async with httpx.AsyncClient(timeout=request_timeout, verify=self._get_ssl_verify()) as client:
+        async with self._create_http_client(timeout_seconds=timeout_seconds) as client:
             response = await client.post(url, headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"}, json=body)
             if response.is_error:
                 raise GigaChatError(f"GigaChat API вернул {response.status_code}: {response.text[:500]}")
