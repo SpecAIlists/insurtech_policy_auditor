@@ -2,6 +2,8 @@ let currentAnalysisId = null;
 let currentAnalysis = null;
 let selectedScenario = '';
 
+document.body.classList.add('app-ready');
+
 const $ = (id) => document.getElementById(id);
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const asText = (value) => Array.isArray(value) ? value.join('\n') : String(value ?? '');
@@ -98,10 +100,41 @@ async function fetchJson(url, options = {}) {
   return data;
 }
 
+function reveal(element) {
+  element.hidden = false;
+  element.classList.remove('revealed');
+  // Restart the entrance animation when a block is shown again.
+  void element.offsetWidth;
+  element.classList.add('revealed');
+}
+
 function showLoading(loading) {
-  $('analysisLoading').hidden = !loading;
-  document.querySelectorAll('.analyze-sample').forEach(btn => btn.disabled = loading);
+  const indicator = $('analysisLoading');
+  indicator.hidden = !loading;
+  document.querySelectorAll('.analyze-sample').forEach(btn => {
+    btn.disabled = loading;
+    btn.classList.toggle('is-loading', loading && btn.matches(':active'));
+  });
   $('pdfInput').disabled = loading;
+  $('dropZone').classList.toggle('is-loading', loading);
+  document.body.classList.toggle('analysis-running', loading);
+  if (loading) {
+    // Never leave results from the previous document visible while another is pending.
+    $('results').hidden = true;
+    $('results').classList.remove('revealed');
+    $('simulationResult').hidden = true;
+    $('answerResult').hidden = true;
+    currentAnalysis = null;
+    currentAnalysisId = null;
+  }
+}
+
+function showActionPending(element, message) {
+  element.hidden = false;
+  element.classList.remove('revealed');
+  element.classList.add('is-pending');
+  element.innerHTML = `<span class="inline-spinner" aria-hidden="true"></span><span>${escapeHtml(message)}</span>`;
+  reveal(element);
 }
 
 function formatValue(value) {
@@ -112,14 +145,16 @@ function formatValue(value) {
 function renderAnalysis(data) {
   currentAnalysis = data;
   currentAnalysisId = data.analysis_id;
-  $('results').hidden = false;
+  const results = $('results');
+  results.hidden = true;
+  results.classList.remove('is-pending');
   $('resultTitle').textContent = data.file_name || 'Полис разобран';
   $('resultMeta').textContent = `${data.page_count ? data.page_count + ' стр. · ' : ''}извлечено ${Object.values(data.fields || {}).filter(Boolean).length} из ${Object.keys(data.fields || {}).length} типов условий`;
-  $('aiBadge').textContent = data.ai_enabled ? 'GigaChat · ответ API' : 'Локальный анализ';
+  $('aiBadge').textContent = data.ai_enabled ? 'ИИ-анализ выполнен' : 'Локальный анализ';
   $('aiBadge').classList.toggle('local', !data.ai_enabled);
   const warning = $('aiWarning');
   warning.hidden = !data.ai_warning;
-  warning.textContent = data.ai_warning || '';
+  warning.textContent = data.ai_warning ? 'Расширенный ИИ-анализ недоступен. Для этого документа выполнен локальный анализ.' : '';
   renderMarkdown($('narrative'), data.narrative || 'Не удалось подготовить сводку.');
 
   const labels = {
@@ -153,7 +188,9 @@ function renderAnalysis(data) {
   $('customEvent').value = '';
   $('simulationResult').hidden = true;
   $('answerResult').hidden = true;
-  $('results').scrollIntoView({behavior:'smooth', block:'start'});
+  showLoading(false);
+  reveal(results);
+  results.scrollIntoView({behavior:'smooth', block:'start'});
 }
 
 async function analyzeSample(id) {
@@ -206,10 +243,15 @@ $('runSimulation').addEventListener('click', async () => {
   if (!currentAnalysisId) return alert('Сначала разберите полис.');
   const eventText = $('customEvent').value.trim() || selectedScenario;
   if (eventText.length < 5) return alert('Опишите страховое событие.');
-  const btn = $('runSimulation'); btn.disabled = true; btn.textContent = 'Проверяем…';
+  const btn = $('runSimulation');
+  btn.disabled = true;
+  btn.classList.add('is-busy');
+  btn.innerHTML = '<span class="button-spinner" aria-hidden="true"></span> Проверяем…';
+  const resultBox = $('simulationResult');
+  showActionPending(resultBox, 'Проверяем сценарий по условиям полиса…');
   try {
     const data = await fetchJson('/api/simulate', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({analysis_id:currentAnalysisId, event:eventText})});
-    const resultBox = $('simulationResult'); resultBox.hidden = false;
+    resultBox.classList.remove('is-pending');
     if (data.result) {
       renderMarkdown(resultBox, data.result);
     } else {
@@ -225,59 +267,62 @@ $('runSimulation').addEventListener('click', async () => {
       ].filter(Boolean).join('\n\n');
       renderMarkdown(resultBox, markdown);
     }
-  } catch (error) { alert(error.message); }
-  finally { btn.disabled = false; btn.innerHTML = 'Проверить сценарий <span>→</span>'; }
+  } catch (error) {
+    resultBox.classList.remove('is-pending');
+    renderMarkdown(resultBox, `**Не удалось проверить сценарий.** ${error.message}`);
+  }
+  finally {
+    btn.disabled = false;
+    btn.classList.remove('is-busy');
+    btn.innerHTML = 'Проверить сценарий <span>→</span>';
+  }
 });
 
 $('askForm').addEventListener('submit', async (event) => {
   event.preventDefault();
   if (!currentAnalysisId) return alert('Сначала разберите полис.');
   const question = $('questionInput').value.trim(); if (!question) return;
-  const box = $('answerResult'); box.hidden = false; box.textContent = 'Ищем ответ в полисе и справочных материалах…';
+  const box = $('answerResult');
+  const submitButton = $('askForm').querySelector('button[type="submit"]');
+  submitButton.disabled = true;
+  submitButton.classList.add('is-busy');
+  showActionPending(box, 'Ищем ответ в полисе и справочных материалах…');
   try {
     const data = await fetchJson('/api/ask', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({analysis_id:currentAnalysisId, question})});
     const answerParts = [data.answer || 'Ответ не найден.'];
     if (data.sources?.length) answerParts.push('**Источники:**\n' + data.sources.map(source => `- [${source.source}](${source.url})`).join('\n'));
-    if (!data.ai_enabled) answerParts.push(`> ⚠️ ${data.ai_warning || '[Локальный режим без GigaChat]'}`);
+    if (!data.ai_enabled) answerParts.push('> Расширенный ИИ-анализ недоступен; ответ подготовлен локально.');
+    box.classList.remove('is-pending');
     renderMarkdown(box, answerParts.join('\n\n'));
-  } catch (error) { box.textContent = error.message; }
+  } catch (error) {
+    box.classList.remove('is-pending');
+    renderMarkdown(box, `**Не удалось получить ответ.** ${error.message}`);
+  } finally {
+    submitButton.disabled = false;
+    submitButton.classList.remove('is-busy');
+  }
 });
 
 async function loadStatus() {
+  const warning = $('startupWarning');
   try {
     const data = await fetchJson('/api/health');
-    const status = $('systemStatus');
-    const probe = data.gigachat_probe || {};
-    const label = data.gigachat_available ? 'GigaChat: API доступен' : (data.gigachat_configured ? 'GigaChat: API недоступен' : 'GigaChat: локальный режим');
-    status.innerHTML = `<i></i>${escapeHtml(label)}`;
-    status.title = probe.message || 'Статус GigaChat API';
-    status.classList.toggle('offline', !data.gigachat_available);
-    const warning = $('startupWarning');
     if (data.gigachat_available) {
       warning.hidden = true;
       warning.textContent = '';
     } else if (!data.gigachat_configured) {
       warning.hidden = false;
-      warning.textContent = 'GigaChat API-ключ не задан в .env. Сервис работает в локальном режиме; добавьте GIGACHAT_API_KEY и перезапустите приложение для подключения модели.';
-    } else if (probe.status === 'unavailable') {
+      warning.textContent = 'Расширенный ИИ-анализ сейчас не подключён. Вы всё равно можете разобрать документ в локальном режиме.';
+    } else if (data.gigachat_probe?.status === 'unavailable') {
       warning.hidden = false;
-      warning.textContent = `Пробный запрос к GigaChat API не прошёл: ${probe.message || 'неизвестная ошибка'}. Для анализа будет использоваться локальный режим.`;
+      warning.textContent = 'Не удалось подключить расширенный ИИ-анализ. Сервис продолжит работу в локальном режиме.';
     } else {
       warning.hidden = true;
     }
-  } catch (e) { $('systemStatus').textContent = 'сервис недоступен'; }
+  } catch (error) {
+    warning.hidden = false;
+    warning.textContent = 'Не удалось проверить состояние сервиса. Попробуйте обновить страницу.';
+  }
 }
 
-async function loadMetrics() {
-  try {
-    const data = await fetchJson('/api/metrics');
-    const pct = v => `${Math.round(Number(v || 0) * 100)}%`;
-    $('metricItems').innerHTML = `
-      <div class="metric-row"><label>Precision извлечения</label><b>${pct(data.extraction_precision)}</b><small>Цель ≥ ${pct(data.targets.extraction_precision)} · TP / (TP + FP)</small></div>
-      <div class="metric-row"><label>Согласие симуляции</label><b>${pct(data.simulation_agreement)}</b><small>Цель ≥ ${pct(data.targets.simulation_agreement)} · тестовые сценарии</small></div>
-      <div class="metric-row"><label>Охват аудита к baseline</label><b>+${data.audit_gap_gain_percent}%</b><small>Цель ≥ ${data.targets.audit_gap_gain_percent}% · расширенный чек-лист</small></div>`;
-    $('metricBenchmark').textContent = `Набор: ${data.benchmark}. TP ${data.counts.tp}, FP ${data.counts.fp}, FN ${data.counts.fn}; сценариев ${data.counts.scenario_correct}/${data.counts.scenario_total}.`;
-  } catch (e) { $('metricItems').textContent = 'Метрики временно недоступны.'; }
-}
-
-loadStatus(); loadMetrics();
+loadStatus();
