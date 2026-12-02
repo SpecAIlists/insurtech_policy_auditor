@@ -40,3 +40,22 @@ def test_probe_sends_a_minimal_completion_request():
     assert captured['max_tokens'] == 8
     assert captured['temperature'] == 0
     assert captured['timeout_seconds'] <= 10
+
+
+def test_gigachat_ignores_broken_proxy_env_by_default(monkeypatch):
+    import asyncio
+
+    monkeypatch.setenv('all_proxy', 'socks5h://:0')
+    monkeypatch.delenv('GIGACHAT_TRUST_ENV', raising=False)
+    get_settings.cache_clear()
+    try:
+        client = GigaChatClient()
+        assert client.settings.gigachat_trust_env is False
+
+        async def create_and_close():
+            async with client._create_http_client() as http_client:
+                assert http_client.trust_env is False
+
+        asyncio.run(create_and_close())
+    finally:
+        get_settings.cache_clear()
