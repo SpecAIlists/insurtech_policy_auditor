@@ -8,6 +8,7 @@ from app.services.gigachat import GigaChatClient
 def test_default_port_and_bundled_ministry_ca():
     settings = get_settings()
     assert settings.app_port == 8767
+    assert settings.gigachat_model == 'GigaChat-3-Pro'
     assert Path(settings.gigachat_ca_bundle_file).is_file()
 
 

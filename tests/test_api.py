@@ -41,8 +41,12 @@ def test_homepage_renders_sample_choices():
     response = client.get('/')
     assert response.status_code == 200
     assert 'КАСКО · автомобиль' in response.text
-    assert 'GigaChat API' in response.text
     assert 'aiWarning' in response.text
+    assert 'GigaChat API' not in response.text
+    assert 'Важно помнить' not in response.text
+    assert 'МЕТРИКИ' not in response.text
+    assert 'ТЕХНОЛОГИЧЕСКИЙ СТЕК' not in response.text
+    assert 'id="results" hidden' in response.text
 
 
 def test_uploaded_sample_pdf_is_parsed_without_echoing_full_document():

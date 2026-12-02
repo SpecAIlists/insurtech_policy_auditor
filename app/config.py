@@ -14,14 +14,14 @@ if load_dotenv:
 
 class Settings:
     def __init__(self) -> None:
-        self.app_name = os.getenv('APP_NAME', 'Полис.Понятно — Insurtech Policy Auditor')
+        self.app_name = os.getenv('APP_NAME', 'Полис.Понятно — разбор страховых полисов')
         self.environment = os.getenv('ENVIRONMENT', 'development')
         self.app_host = os.getenv('APP_HOST', '127.0.0.1').strip()
         self.app_port = int(os.getenv('APP_PORT', '8767'))
         self.app_reload = os.getenv('APP_RELOAD', 'true').lower() not in {'0', 'false', 'no'}
         self.gigachat_api_key = os.getenv('GIGACHAT_API_KEY', os.getenv('GIGACHAT_CREDENTIALS', '')).strip()
         self.gigachat_scope = os.getenv('GIGACHAT_SCOPE', 'GIGACHAT_API_PERS').strip()
-        self.gigachat_model = os.getenv('GIGACHAT_MODEL', 'GigaChat-2-Pro').strip()
+        self.gigachat_model = os.getenv('GIGACHAT_MODEL', 'GigaChat-3-Pro').strip()
         self.gigachat_oauth_url = os.getenv('GIGACHAT_OAUTH_URL', 'https://ngw.devices.sberbank.ru:9443/api/v2/oauth').strip()
         self.gigachat_api_base = os.getenv('GIGACHAT_API_BASE', 'https://api.giga.chat/v1').rstrip('/')
         self.gigachat_verify_ssl = os.getenv('GIGACHAT_VERIFY_SSL', 'true').lower() not in {'0', 'false', 'no'}
