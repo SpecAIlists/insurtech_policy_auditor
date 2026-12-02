@@ -13,11 +13,10 @@
   <header class="topbar">
     <a class="brand" href="/" aria-label="Полис. Понятно — главная">
       <span class="brand-mark">П</span>
-      <span><b>полис<span>.</span>понятно</b><small>INSURTECH · POLICY AUDITOR</small></span>
+      <span><b>полис<span>.</span>понятно</b><small>РАЗБОР СТРАХОВЫХ ПОЛИСОВ</small></span>
     </a>
     <div class="top-actions">
-      <span id="systemStatus" class="status-pill"><i></i> проверка сервисов…</span>
-      <a class="docs-link" href="#sources">Источники и методика <span>↗</span></a>
+      <a class="docs-link" href="#sources">Материалы и источники <span>↗</span></a>
     </div>
   </header>
 
@@ -28,7 +27,6 @@
         <div class="eyebrow"><span class="eyebrow-line"></span> ЦИФРОВОЙ АУДИТОР СТРАХОВЫХ ДОГОВОРОВ</div>
         <h1>Поймите свой полис.<br><em>До того, как он понадобится.</em></h1>
         <p>Загрузите PDF или выберите учебный пример. Сервис выделит покрытие, лимиты, франшизу и исключения, покажет недостающие условия и смоделирует страховые события.</p>
-        <div class="hero-tags"><span>PDF → понятные условия</span><span>RAG · LangGraph</span><span>GigaChat API</span></div>
       </div>
       <div class="hero-art" aria-hidden="true">
         <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
@@ -66,13 +64,13 @@
             </article>
             {% endfor %}
           </div>
-          <div class="loading-line" id="analysisLoading" hidden><span class="spinner"></span><span>Извлекаем условия, ищем справочные материалы и собираем аудит…</span></div>
+          <div class="loading-line" id="analysisLoading" role="status" aria-live="polite" hidden><span class="spinner"></span><span>Анализируем полис и готовим понятную расшифровку…</span></div>
         </section>
 
-        <section class="results" id="results" hidden>
+        <section class="results" id="results" hidden aria-live="polite">
           <div class="results-head">
             <div><div class="step-label">РЕЗУЛЬТАТ АНАЛИЗА</div><h2 id="resultTitle">Полис разобран</h2><p id="resultMeta"></p></div>
-            <span class="ai-badge local" id="aiBadge">Ожидание GigaChat</span>
+            <span class="ai-badge" id="aiBadge">Результат анализа</span>
           </div>
           <div id="aiWarning" class="ai-warning" role="status" hidden></div>
           <section class="panel summary-panel">
@@ -103,17 +101,14 @@
           </section>
 
           <section class="panel qa-panel">
-            <div class="section-heading compact"><div><div class="step-label">ВОПРОСЫ К ДОГОВОРУ</div><h3>Спросите о своём полисе</h3></div><span class="quiet-note">RAG + GigaChat</span></div>
+            <div class="section-heading compact"><div><div class="step-label">ВОПРОСЫ К ДОГОВОРУ</div><h3>Спросите о своём полисе</h3></div><span class="quiet-note">Ответы по тексту полиса</span></div>
             <form id="askForm" class="ask-form"><input id="questionInput" type="text" maxlength="1200" placeholder="Например: покроет ли полис повреждение от града?" required><button type="submit" class="icon-button" aria-label="Отправить вопрос">→</button></form>
             <div id="answerResult" class="answer-result" hidden></div>
           </section>
         </section>
-      </div>
-
-      <aside class="side-column">
-        <section class="side-card how-card">
+        <section class="panel how-card">
           <div class="step-label">КАК ЭТО РАБОТАЕТ</div>
-          <h3>От сложного текста<br>к ясному решению</h3>
+          <h3>От сложного текста к ясному решению</h3>
           <ol class="process-list">
             <li><span>01</span><div><b>Извлечение</b><p>PDF разбирается на текст и ключевые пункты.</p></div></li>
             <li><span>02</span><div><b>Объяснение</b><p>Условия переводятся с юридического на человеческий.</p></div></li>
@@ -121,21 +116,7 @@
             <li><span>04</span><div><b>Симуляция</b><p>Проверяем типовые события по тексту полиса.</p></div></li>
           </ol>
         </section>
-        <section class="side-card metrics-card">
-          <div class="side-card-head"><div class="step-label">ВАЛИДАЦИЯ + МЕТРИКИ</div><span class="live-dot"></span></div>
-          <h3>Проверка качества</h3>
-          <p class="metrics-subtitle">Контрольный набор встроенных учебных примеров</p>
-          <div id="metricItems" class="metric-items"><div class="metric-skeleton"></div><div class="metric-skeleton"></div><div class="metric-skeleton"></div></div>
-          <div class="metric-note" id="metricBenchmark">Метрики рассчитываются по тестовому набору.</div>
-        </section>
-        <section class="side-card safety-card">
-          <div class="safety-icon">i</div><div><h3>Важно помнить</h3><p>Сервис помогает читать документы, но не подтверждает подлинность полиса и не гарантирует выплату. При настроенном GigaChat текст документа передаётся во внешний API; учитывайте конфиденциальность и персональные данные.</p></div>
-        </section>
-        <section class="side-card tech-card">
-          <div class="step-label">ТЕХНОЛОГИЧЕСКИЙ СТЕК</div>
-          <div class="tech-pills"><span>FastAPI</span><span>LangGraph</span><span>ChromaDB</span><span>GigaChat API</span><span>PyPDF</span><span>RAG</span><span>pytest</span></div>
-        </section>
-      </aside>
+      </div>
     </section>
 
     <section class="sources-section" id="sources">
