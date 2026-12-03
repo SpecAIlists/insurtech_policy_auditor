@@ -1,6 +1,8 @@
 from fastapi.testclient import TestClient
 
-from app.main import app
+from app.main import app, workflow
+from unittest.mock import patch, AsyncMock
+import json
 
 client = TestClient(app)
 
@@ -9,26 +11,33 @@ def test_health_and_metrics_endpoints():
     health = client.get('/api/health')
     assert health.status_code == 200
     assert health.json()['status'] == 'ok'
-    metrics = client.get('/api/metrics')
-    assert metrics.status_code == 200
-    assert metrics.json()['extraction_precision'] >= 0.85
+    with patch.object(workflow, 'gigachat', configured=False):
+        assert client.get('/api/metrics').status_code == 503
 
 
-def test_sample_analyze_and_simulation():
-    response = client.post('/api/analyze/sample/kasko-demo')
-    assert response.status_code == 200
-    data = response.json()
-    assert data['analysis_id']
-    assert data['ai_warning'] or data['ai_enabled']
-    assert data['fields']['policy_number']['value'] == 'DEMO-KASKO-2026-002'
-    simulation = client.post('/api/simulate', json={
-        'analysis_id': data['analysis_id'],
-        'event': 'Автомобиль повреждён в ДТП',
-    })
-    assert simulation.status_code == 200
-    assert simulation.json()['status'] == 'предварительно покрывается'
-    if not simulation.json().get('ai_enabled'):
-        assert simulation.json().get('ai_warning')
+def test_sample_and_upload_read_identical_pdf():
+    from app.config import BASE_DIR
+    seen = []
+    number = "DEMO-KASKO-2026-002"
+
+    async def complete(prompt, **kwargs):
+        if "ТЕКСТ ПОЛИСА:" in prompt:
+            seen.append(prompt)
+            return json.dumps({"items": [{"key": "policy_number", "value": number, "quote": number}]})
+        return "Пояснение"
+
+    model = AsyncMock()
+    model.complete.side_effect = complete
+    with patch.object(workflow, "gigachat", model):
+        first = client.post('/api/analyze/sample/kasko-demo')
+        blob = (BASE_DIR / 'data/samples/kasko-demo.pdf').read_bytes()
+        second = client.post('/api/analyze', files={'file': ('my-policy.pdf', blob, 'application/pdf')})
+    assert first.status_code == second.status_code == 200
+    assert first.json()['fields'] == second.json()['fields']
+    assert seen[0] == seen[1]
+    assert second.json()['fields']['policy_number']['value'] == number
+    assert 'pages' not in second.json()
+    assert 'policy_text' not in second.json()
 
 
 def test_sample_download_is_pdf():
@@ -47,17 +56,6 @@ def test_homepage_renders_sample_choices():
     assert 'МЕТРИКИ' not in response.text
     assert 'ТЕХНОЛОГИЧЕСКИЙ СТЕК' not in response.text
     assert 'id="results" hidden' in response.text
-
-
-def test_uploaded_sample_pdf_is_parsed_without_echoing_full_document():
-    from pathlib import Path
-    sample = Path(__file__).resolve().parents[1] / 'data' / 'samples' / 'osago-demo.pdf'
-    with sample.open('rb') as handle:
-        response = client.post('/api/analyze', files={'file': ('my-policy.pdf', handle, 'application/pdf')})
-    assert response.status_code == 200
-    data = response.json()
-    assert data['fields']['policy_number']['value'] == 'DEMO-OSAGO-2026-001'
-    assert 'policy_text' not in data
 
 
 def test_health_exposes_startup_gigachat_probe_state():

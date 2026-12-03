@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import logging
 import uuid
+
+import httpx
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
@@ -16,9 +19,9 @@ from starlette.requests import Request
 
 from app.config import BASE_DIR, get_settings
 from app.services.evaluation import run_metrics
-from app.services.gigachat import GigaChatClient
-from app.services.pdf_parser import PDFParseError, extract_pdf_text
-from app.services.simulations import DEFAULT_SCENARIOS, local_simulation
+from app.services.gigachat import GigaChatClient, GigaChatError
+from app.services.pdf_parser import PDFParseError, read_pages
+from app.services.simulations import DEFAULT_SCENARIOS
 from app.services.workflow import PolicyWorkflow
 
 logger = logging.getLogger("polis_ponyatno")
@@ -68,13 +71,27 @@ def _sample_path(sample_id: str, extension: str = 'pdf') -> Path:
     return path
 
 
-async def _run_analysis(text: str, file_name: str, page_count: int | None = None) -> dict[str, Any]:
-    result = await workflow.analyze(text, file_name)
+@app.exception_handler(GigaChatError)
+async def model_error(request, exc):
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+
+@app.exception_handler(httpx.RequestError)
+async def model_connection_error(request, exc):
+    return JSONResponse(status_code=503, content={"detail": "Нет соединения с GigaChat. Проверьте сеть и настройки TLS, затем повторите запрос."})
+
+
+async def _run_analysis(data: bytes, file_name: str) -> dict[str, Any]:
+    try:
+        pages = await run_in_threadpool(read_pages, data, settings.max_pdf_pages)
+    except PDFParseError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    result = await workflow.analyze(pages, file_name)
     analysis_id = str(uuid.uuid4())
     result.update({
         "analysis_id": analysis_id,
-        "page_count": page_count,
-        "policy_text": text,
+        "page_count": len(pages),
+        "pages": pages,
         "scenarios": DEFAULT_SCENARIOS,
     })
     ANALYSES[analysis_id] = result
@@ -82,13 +99,14 @@ async def _run_analysis(text: str, file_name: str, page_count: int | None = None
     while len(ANALYSES) > 50:
         ANALYSES.pop(next(iter(ANALYSES)))
     # Keep the full policy text server-side for follow-up requests; do not send it back to the browser.
-    return {key: value for key, value in result.items() if key != 'policy_text'}
+    return {key: value for key, value in result.items() if key != 'pages'}
 
 
 @app.get('/', response_class=HTMLResponse)
 async def index(request: Request):
     return templates.TemplateResponse(request=request, name='index.html', context={
         "app_name": settings.app_name,
+        "upload_limit": settings.upload_max_mb, "pages_limit": settings.max_pdf_pages,
         "samples": [{"id": key, **value} for key, value in SAMPLE_META.items()],
     })
 
@@ -100,10 +118,10 @@ async def probe_gigachat_on_startup(application: FastAPI | None = None) -> None:
         target_app.state.gigachat_probe = {
             "status": "not_configured",
             "available": False,
-            "message": "GigaChat API key is not set; local analysis will be used.",
+            "message": "GigaChat API key is not set; analysis requires a configured model.",
             "checked_at": datetime.now(timezone.utc).isoformat(),
         }
-        logger.warning("GigaChat startup probe skipped: GIGACHAT_API_KEY is empty; local fallback is active")
+        logger.warning("GigaChat startup probe skipped: GIGACHAT_API_KEY is empty")
         return
 
     try:
@@ -124,7 +142,7 @@ async def probe_gigachat_on_startup(application: FastAPI | None = None) -> None:
             "message": message,
             "checked_at": datetime.now(timezone.utc).isoformat(),
         }
-        logger.warning("GigaChat startup probe failed; local fallback is active: %s", message)
+        logger.warning("GigaChat startup probe failed: %s", message)
 
 
 @app.get('/api/health')
@@ -161,9 +179,8 @@ async def download_sample(sample_id: str):
 async def analyze_sample(sample_id: str):
     if sample_id not in SAMPLE_META:
         raise HTTPException(status_code=404, detail='Образец не найден')
-    txt_path = _sample_path(sample_id, 'txt')
-    text = txt_path.read_text(encoding='utf-8')
-    return await _run_analysis(text, f"{sample_id}.pdf (учебный образец)", page_count=1)
+    path = _sample_path(sample_id)
+    return await _run_analysis(path.read_bytes(), f"{path.name} (учебный образец)")
 
 
 @app.post('/api/analyze')
@@ -176,11 +193,7 @@ async def analyze_upload(file: UploadFile = File(...)):
         raise HTTPException(status_code=413, detail=f'Размер файла превышает {settings.upload_max_mb} МБ.')
     if not data.startswith(b'%PDF'):
         raise HTTPException(status_code=400, detail='Файл не похож на PDF.')
-    try:
-        text, pages = extract_pdf_text(data, max_pages=settings.max_pdf_pages)
-    except PDFParseError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return await _run_analysis(text, file.filename, page_count=pages)
+    return await _run_analysis(data, file.filename)
 
 
 @app.post('/api/simulate')
@@ -188,26 +201,7 @@ async def simulate(payload: SimulateRequest):
     analysis = ANALYSES.get(payload.analysis_id)
     if not analysis:
         raise HTTPException(status_code=404, detail='Анализ не найден. Загрузите полис ещё раз.')
-    prompt = (
-        "Оцени сценарий страхового события строго по условиям загруженного полиса. "
-        "Верни краткий ответ: предварительный статус (предварительно покрывается / вероятно не покрывается / недостаточно данных), "
-        "цитату из полиса и что нужно проверить. Не делай окончательный вывод о выплате.\n\n"
-        f"СЦЕНАРИЙ: {payload.event}\nПОЛИС:\n{analysis['policy_text'][:9000]}\nПОЛЯ: {analysis['fields']}"
-    )
-    if llm_client.configured:
-        try:
-            answer = await llm_client.complete(prompt, max_tokens=900)
-            return {"event": payload.event, "ai_enabled": True, "result": answer}
-        except Exception as exc:
-            fallback = local_simulation(analysis['policy_text'], analysis['fields'], payload.event)
-            fallback['ai_enabled'] = False
-            fallback['ai_error'] = str(exc)[:300]
-            fallback['ai_warning'] = f"Не удалось обратиться к GigaChat ({str(exc)[:250]}). Выполнена локальная симуляция."
-            return fallback
-    fallback = local_simulation(analysis['policy_text'], analysis['fields'], payload.event)
-    fallback['ai_enabled'] = False
-    fallback['ai_warning'] = "GigaChat не настроен: задайте GIGACHAT_API_KEY в .env. Выполнена локальная симуляция."
-    return fallback
+    return await workflow.answer(analysis['pages'], payload.event, simulation=True)
 
 
 @app.post('/api/ask')
@@ -215,12 +209,12 @@ async def ask(payload: AskRequest):
     analysis = ANALYSES.get(payload.analysis_id)
     if not analysis:
         raise HTTPException(status_code=404, detail='Анализ не найден. Загрузите полис ещё раз.')
-    return await workflow.answer_question(analysis['policy_text'], analysis['fields'], payload.question)
+    return await workflow.answer(analysis['pages'], payload.question)
 
 
 @app.get('/api/metrics')
 async def metrics():
-    return run_metrics()
+    return await run_metrics(workflow)
 
 
 @app.get('/api/sources')
