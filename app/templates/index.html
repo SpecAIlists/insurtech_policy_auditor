@@ -41,14 +41,14 @@
         <section class="panel intake-panel" id="start">
           <div class="section-heading">
             <div><div class="step-label">ШАГ 01</div><h2>Начните с документа</h2></div>
-            <span class="quiet-note">PDF · до 12 МБ · до 100 страниц</span>
+            <span class="quiet-note">PDF · до {{ upload_limit }} МБ · до {{ pages_limit }} страниц</span>
           </div>
           <label class="upload-zone" id="dropZone" for="pdfInput">
             <input id="pdfInput" type="file" accept="application/pdf,.pdf" hidden>
             <span class="upload-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 16.5v2A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-2"/></svg></span>
             <strong>Перетащите PDF сюда</strong>
             <span>или <u>выберите файл на устройстве</u></span>
-            <small id="selectedFile">Принимаются PDF с текстовым слоем. Сканам пока нужен OCR.</small>
+            <small id="selectedFile">Текст PDF передаётся в GigaChat для разбора. Для сканов используется OCR.</small>
           </label>
           <div class="or-row"><span></span><small>ИЛИ ВЫБЕРИТЕ ГОТОВЫЙ ПРИМЕР</small><span></span></div>
           <div class="sample-grid" id="sampleGrid">
