@@ -15,6 +15,10 @@ class GigaChatError(RuntimeError):
     pass
 
 
+class FragmentFiltered(GigaChatError):
+    """Provider explicitly declined this fragment."""
+
+
 class GigaChatClient:
     """Small REST client using the official GigaChat OAuth + chat completions API."""
 
@@ -74,7 +78,7 @@ class GigaChatClient:
             async with self._create_http_client(timeout_seconds=timeout_seconds) as client:
                 response = await client.post(self.settings.gigachat_oauth_url, headers=headers, data=data)
                 if response.is_error:
-                    raise GigaChatError(f"GigaChat OAuth вернул {response.status_code}: {response.text[:400]}")
+                    raise GigaChatError(f"GigaChat OAuth вернул {response.status_code}. Проверьте ключ и GIGACHAT_SCOPE.")
                 body = response.json()
             token = body.get('access_token')
             if not token:
@@ -114,11 +118,21 @@ class GigaChatClient:
         url = f"{self.settings.gigachat_api_base}/chat/completions"
         async with self._create_http_client(timeout_seconds=timeout_seconds) as client:
             response = await client.post(url, headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"}, json=body)
+            if response.status_code in {429, 502, 503, 504} and timeout_seconds is None:
+                delay = response.headers.get("Retry-After", "")
+                await asyncio.sleep(min(8, int(delay)) if delay.isdecimal() else 1)
+                response = await client.post(url, headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"}, json=body)
             if response.is_error:
-                raise GigaChatError(f"GigaChat API вернул {response.status_code}: {response.text[:500]}")
+                raise GigaChatError(f"GigaChat API вернул {response.status_code}. Проверьте доступ к выбранной модели.")
             payload = response.json()
         try:
-            return payload['choices'][0]['message']['content'].strip()
+            choice = payload['choices'][0]
+            if choice.get("finish_reason") in {"blacklist", "content_filter"}:
+                raise FragmentFiltered("GigaChat не обработал этот фрагмент документа.")
+            content = choice['message']['content']
+            if not isinstance(content, str) or not content.strip():
+                raise GigaChatError("GigaChat вернул пустой ответ. Повторите запрос.")
+            return content.strip()
         except (KeyError, IndexError, TypeError) as exc:
             raise GigaChatError("Неожиданный формат ответа GigaChat") from exc
 
