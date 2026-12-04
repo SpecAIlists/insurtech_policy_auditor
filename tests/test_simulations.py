@@ -79,4 +79,14 @@ class SimulationTests(unittest.TestCase):
         normalized = normalize_scenarios(raw)
         self.assertEqual(len(normalized), 5)
         self.assertEqual(normalized[1]["title"], "Второй")
+        self.assertEqual(normalized[1]["event"], "Событие второе для проверки.")
         self.assertEqual(normalized[-1]["title"], "Пятый")
+
+    def test_normalize_scenarios_strips_repeated_title_prefix(self):
+        raw = [
+            {"title": "ДТП", "event": "ДТП: автомобиль получил повреждения на парковке."},
+            {"title": "Кража", "event": "Кража — имущество похищено из закрытого офиса."},
+        ]
+        normalized = normalize_scenarios(raw)
+        self.assertEqual(normalized[0]["event"], "Автомобиль получил повреждения на парковке.")
+        self.assertEqual(normalized[1]["event"], "Имущество похищено из закрытого офиса.")
