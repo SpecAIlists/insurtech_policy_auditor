@@ -112,7 +112,15 @@ h1 { font-size: 48px; line-height: 1.18; margin: 19px 0 18px; }
 .sample-card-open { font-size: 15px; padding-top: 12px; }
 .sample-card .download-link { padding: 10px 22px 14px; font-size: 14px; }
 .loading-line { padding: 19px 4px 0; gap: 14px; font-size: 16px; line-height: 1.5; }
-.spinner { width: 22px; height: 22px; border-width: 3px; flex: 0 0 22px; }
+.loading-card { margin-top: 16px; padding: 16px 18px; border-radius: 12px; background: #edf7f2; display: flex; align-items: center; gap: 14px; color: #1d4a3f; }
+.loading-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.loading-copy strong { font-size: 15px; color: #144439; overflow-wrap: anywhere; }
+.loading-copy span { font-size: 13px; color: #4d7367; }
+.spinner { width: 26px; height: 26px; border: 3px solid #cfe4d8 !important; border-top-color: #087a61 !important; border-radius: 50%; flex: 0 0 26px; animation: spinner-rotate .75s linear infinite; }
+.upload-spinner { display: none; width: 24px; height: 24px; border: 3px solid #cbe3d6 !important; border-top-color: #087a61 !important; border-radius: 50%; animation: spinner-rotate .75s linear infinite; }
+.upload-zone.is-loading { background: #eef7f2; cursor: progress; }
+.upload-zone.is-loading .upload-arrow-icon { display: none; }
+.upload-zone.is-loading .upload-spinner { display: block; }
 .how-card { padding: 28px 34px; background: #f0f6f1; }
 .how-card h3 { font-size: 24px; margin: 10px 0 18px; }
 .process-list { display: flex; flex-direction: column; gap: 17px; }
@@ -149,7 +157,11 @@ h1 { font-size: 48px; line-height: 1.18; margin: 19px 0 18px; }
 .audit-footnote { font-size: 13px; line-height: 1.6; padding: 13px; }
 .section-intro { font-size: 15px; line-height: 1.65; margin: 0 0 17px; }
 .scenario-chips { display: grid; grid-template-columns: minmax(0,1fr); gap: 9px; margin-bottom: 15px; }
-.scenario-chip { width: 100%; text-align: left; border-radius: 10px; padding: 12px 15px; font-size: 15px; }
+.scenario-chip { width: 100%; text-align: left; border-radius: 10px; padding: 12px 15px; font-size: 15px; display: flex; flex-direction: column; gap: 3px; }
+.scenario-chip-title { font-weight: 700; color: #194b3e; }
+.scenario-chip-desc { font-size: 13px; line-height: 1.45; color: #4e6f64; }
+.scenario-chip.active .scenario-chip-title { color: #075945; }
+.scenario-chip.active .scenario-chip-desc { color: #2a5d4f; }
 .custom-event { font-size: 16px; padding: 14px 15px; min-height: 88px; border-radius: 11px; }
 .action-row { flex-direction: column; align-items: flex-start; gap: 9px; margin-top: 14px; }
 .primary-button { font-size: 16px; padding: 13px 19px; border-radius: 10px; }
@@ -188,9 +200,9 @@ body.app-ready .sources-section { animation: page-enter .65s .30s ease-out both;
 .analysis-running .upload-zone { animation: soft-pulse 1.8s ease-in-out infinite; }
 .loading-line { animation: reveal-enter .32s ease-out both; }
 .revealed { animation: reveal-enter .48s cubic-bezier(.2,.75,.25,1) both; }
-.inline-spinner, .button-spinner { display: inline-block; width: 18px; height: 18px; flex: 0 0 18px; border: 2px solid #d8e9df; border-top-color: #087a61; border-radius: 50%; animation: spinner-rotate .7s linear infinite; vertical-align: middle; }
+.inline-spinner, .button-spinner { display: inline-block; width: 18px; height: 18px; flex: 0 0 18px; border: 2px solid #d8e9df !important; border-top-color: #087a61 !important; border-radius: 50%; animation: spinner-rotate .7s linear infinite; vertical-align: middle; }
 .inline-spinner { margin-right: 9px; }
-.button-spinner { width: 16px; height: 16px; flex-basis: 16px; border-color: rgba(255,255,255,.35); border-top-color: #fff; margin-right: 7px; }
+.button-spinner { width: 16px; height: 16px; flex-basis: 16px; border: 2px solid rgba(255,255,255,.35) !important; border-top-color: #fff !important; margin-right: 7px; }
 .is-pending { display: flex; align-items: center; gap: 4px; animation: reveal-enter .28s ease-out both; }
 .is-busy { opacity: .82; cursor: progress !important; }
 button:disabled, input:disabled { opacity: .58; cursor: not-allowed !important; }
