@@ -45,11 +45,21 @@
           </div>
           <label class="upload-zone" id="dropZone" for="pdfInput">
             <input id="pdfInput" type="file" accept="application/pdf,.pdf" hidden>
-            <span class="upload-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 16.5v2A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-2"/></svg></span>
+            <span class="upload-icon">
+              <svg class="upload-arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 16.5v2A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-2"/></svg>
+              <span class="upload-spinner" aria-hidden="true"></span>
+            </span>
             <strong>Перетащите PDF сюда</strong>
             <span>или <u>выберите файл на устройстве</u></span>
             <small id="selectedFile">Текст PDF передаётся в GigaChat для разбора. Для сканов используется OCR.</small>
           </label>
+          <div class="loading-line loading-card" id="analysisLoading" role="status" aria-live="polite" hidden>
+            <span class="spinner" aria-hidden="true"></span>
+            <div class="loading-copy">
+              <strong id="analysisLoadingTitle">Работаем с полисом…</strong>
+              <span id="analysisLoadingText">Читаем страницы, извлекаем условия и подбираем сценарии GigaChat…</span>
+            </div>
+          </div>
           <div class="or-row"><span></span><small>ИЛИ ВЫБЕРИТЕ ГОТОВЫЙ ПРИМЕР</small><span></span></div>
           <div class="sample-grid" id="sampleGrid">
             {% for sample in samples %}
@@ -64,7 +74,6 @@
             </article>
             {% endfor %}
           </div>
-          <div class="loading-line" id="analysisLoading" role="status" aria-live="polite" hidden><span class="spinner"></span><span>Анализируем полис и готовим понятную расшифровку…</span></div>
         </section>
 
         <section class="results" id="results" hidden aria-live="polite">
@@ -92,10 +101,10 @@
           </section>
 
           <section class="panel simulation-panel" id="simulation">
-            <div class="section-heading compact"><div><div class="step-label">ШАГ 02</div><h3>Симуляция «Что если…»</h3></div><span class="quiet-note">5 сценариев + свой</span></div>
-            <p class="section-intro">Выберите событие и проверьте, какие формулировки договора могут иметь значение. Результат не является решением о выплате.</p>
+            <div class="section-heading compact"><div><div class="step-label">ШАГ 02</div><h3>Симуляция «Что если…»</h3></div><span class="quiet-note">Сценарии от GigaChat + свой</span></div>
+            <p class="section-intro">Выберите событие, предложенное моделью для этого полиса, или опишите своё и проверьте, какие формулировки договора могут иметь значение. Результат не является решением о выплате.</p>
             <div class="scenario-chips" id="scenarioChips"></div>
-            <textarea id="customEvent" class="custom-event" rows="2" placeholder="Опишите свой сценарий, например: автомобиль повреждён градом на парковке…"></textarea>
+            <textarea id="customEvent" class="custom-event" rows="2" placeholder="Или опишите свой сценарий, например: повреждение застрахованного имущества при перевозке…"></textarea>
             <div class="action-row"><button class="primary-button" id="runSimulation">Проверить сценарий <span>→</span></button><span class="micro-hint">Сначала проверяются покрытие и исключения</span></div>
             <div id="simulationResult" class="simulation-result" hidden></div>
           </section>

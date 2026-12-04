@@ -108,9 +108,13 @@ function reveal(element) {
   element.classList.add('revealed');
 }
 
-function showLoading(loading) {
+function showLoading(loading, label = '') {
   const indicator = $('analysisLoading');
+  const titleEl = $('analysisLoadingTitle');
   indicator.hidden = !loading;
+  if (loading && titleEl) {
+    titleEl.textContent = label ? `Работаем с полисом: ${label}` : 'Работаем с полисом…';
+  }
   document.querySelectorAll('.analyze-sample').forEach(btn => {
     btn.disabled = loading;
     btn.classList.toggle('is-loading', loading && btn.matches(':active'));
@@ -126,6 +130,7 @@ function showLoading(loading) {
     $('answerResult').hidden = true;
     currentAnalysis = null;
     currentAnalysisId = null;
+    indicator.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 }
 
@@ -182,9 +187,27 @@ function renderAnalysis(data) {
   const gaps = audit.gaps || [];
   $('gapsList').innerHTML = gaps.length ? gaps.map(gap => `<div class="gap-item"><span class="gap-dot"></span><div><b>${escapeHtml(gap.label)}</b><p>${escapeHtml(gap.why)} ${escapeHtml(gap.recommendation || '')}</p></div><span class="severity">${escapeHtml(gap.severity || 'проверить')}</span></div>`).join('') : '<div class="audit-footnote">По контрольному списку незаполненных блоков не обнаружено. Всё равно проверьте приложения и полные правила.</div>';
 
-  const scenarios = data.scenarios || [];
-  $('scenarioChips').innerHTML = scenarios.map((s, i) => `<button type="button" class="scenario-chip ${i === 0 ? 'active' : ''}" data-event="${escapeHtml(s)}">${escapeHtml(['ДТП','Угон','Залив / протечка','Пожар','Медицинский случай'][i] || `Сценарий ${i+1}`)}</button>`).join('');
-  selectedScenario = scenarios[0] || '';
+  const scenarios = (data.scenarios || []).map((item, i) => {
+    if (item && typeof item === 'object') {
+      const eventText = String(item.event || item.title || '').trim();
+      const titleText = String(item.title || eventText || `Сценарий ${i + 1}`).trim();
+      return { title: titleText, event: eventText };
+    }
+    const raw = String(item ?? '').trim();
+    const colon = raw.indexOf(':');
+    const title = colon > 2 && colon < 48
+      ? raw.slice(0, colon).trim()
+      : (raw.length > 56 ? `${raw.slice(0, 53).trim()}…` : (raw || `Сценарий ${i + 1}`));
+    return { title, event: raw };
+  }).filter(item => item.event.length >= 5);
+
+  $('scenarioChips').innerHTML = scenarios.map((s, i) => {
+    const desc = s.event && s.event !== s.title
+      ? `<span class="scenario-chip-desc">${escapeHtml(s.event)}</span>`
+      : '';
+    return `<button type="button" class="scenario-chip ${i === 0 ? 'active' : ''}" data-event="${escapeHtml(s.event)}"><span class="scenario-chip-title">${escapeHtml(s.title)}</span>${desc}</button>`;
+  }).join('');
+  selectedScenario = scenarios[0]?.event || '';
   $('customEvent').value = '';
   $('simulationResult').hidden = true;
   $('answerResult').hidden = true;
@@ -193,8 +216,8 @@ function renderAnalysis(data) {
   results.scrollIntoView({behavior:'smooth', block:'start'});
 }
 
-async function analyzeSample(id) {
-  showLoading(true);
+async function analyzeSample(id, label = '') {
+  showLoading(true, label);
   try {
     const data = await fetchJson(`/api/analyze/sample/${encodeURIComponent(id)}`, {method:'POST'});
     renderAnalysis(data);
@@ -203,13 +226,18 @@ async function analyzeSample(id) {
   } finally { showLoading(false); }
 }
 
-document.querySelectorAll('.analyze-sample').forEach(btn => btn.addEventListener('click', () => analyzeSample(btn.dataset.id)));
+document.querySelectorAll('.analyze-sample').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const label = btn.querySelector('.sample-card-title')?.textContent?.trim() || btn.dataset.id;
+    analyzeSample(btn.dataset.id, label);
+  });
+});
 
 $('pdfInput').addEventListener('change', async (event) => {
   const file = event.target.files?.[0];
   if (!file) return;
   $('selectedFile').textContent = `${file.name} · ${(file.size / 1024 / 1024).toFixed(2)} МБ`;
-  showLoading(true);
+  showLoading(true, file.name);
   try {
     const form = new FormData(); form.append('file', file);
     const data = await fetchJson('/api/analyze', {method:'POST', body:form});
