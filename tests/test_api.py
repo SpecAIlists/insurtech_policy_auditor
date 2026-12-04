@@ -70,3 +70,41 @@ def test_sample_cards_are_clickable_actions_and_downloads_are_separate():
     assert 'sample-card-main analyze-sample' in page
     assert 'aria-label="Разобрать учебный полис ОСАГО"' in page
     assert 'Скачать PDF' in page
+
+
+def test_homepage_and_assets_include_visible_loading_spinner_and_dynamic_scenarios():
+    from app.config import BASE_DIR
+    page = client.get('/').text
+    assert 'upload-spinner' in page
+    assert page.index('id="analysisLoading"') < page.index('id="sampleGrid"')
+    css = (BASE_DIR / 'app/static/style.css').read_text(encoding='utf-8')
+    assert '.upload-spinner' in css
+    assert 'border-top-color: #087a61 !important' in css
+    js = (BASE_DIR / 'app/static/app.js').read_text(encoding='utf-8')
+    assert 'scenario-chip-title' in js
+    assert "['ДТП','Угон'" not in js
+
+
+def test_analyze_returns_gigachat_generated_scenarios():
+    from app.config import BASE_DIR
+    number = "DEMO-DMS-2026-003"
+    generated = [
+        {"title": "Плановая стоматология", "event": "Застрахованному требуется лечение кариеса без экстренных показаний."},
+        {"title": "Вызов врача на дом", "event": "Застрахованный вызвал терапевта на дом при высокой температуре."},
+    ]
+
+    async def complete(prompt, **kwargs):
+        if "ТЕКСТ ПОЛИСА:" in prompt:
+            return json.dumps({"items": [{"key": "policy_number", "value": number, "quote": number}]})
+        if "УСЛОВИЯ ПОЛИСА:" in prompt:
+            return json.dumps({"scenarios": generated})
+        return "Пояснение"
+
+    model = AsyncMock()
+    model.configured = True
+    model.complete.side_effect = complete
+    blob = (BASE_DIR / 'data/samples/dms-demo.pdf').read_bytes()
+    with patch.object(workflow, "gigachat", model):
+        response = client.post('/api/analyze', files={'file': ('dms.pdf', blob, 'application/pdf')})
+    assert response.status_code == 200
+    assert response.json()['scenarios'] == generated
