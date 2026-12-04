@@ -119,9 +119,13 @@ class GigaChatClient:
         async with self._create_http_client(timeout_seconds=timeout_seconds) as client:
             response = await client.post(url, headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"}, json=body)
             if response.status_code in {429, 502, 503, 504} and timeout_seconds is None:
-                delay = response.headers.get("Retry-After", "")
-                await asyncio.sleep(min(8, int(delay)) if delay.isdecimal() else 1)
-                response = await client.post(url, headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"}, json=body)
+                for attempt in range(2):
+                    delay = response.headers.get("Retry-After", "")
+                    wait_seconds = min(8.0, float(delay)) if delay.isdecimal() else (attempt + 1) * 1.5
+                    await asyncio.sleep(wait_seconds)
+                    response = await client.post(url, headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"}, json=body)
+                    if response.status_code not in {429, 502, 503, 504}:
+                        break
             if response.is_error:
                 raise GigaChatError(f"GigaChat API вернул {response.status_code}. Проверьте доступ к выбранной модели.")
             payload = response.json()

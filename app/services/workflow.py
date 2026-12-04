@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 from typing import Any, TypedDict
 
@@ -62,10 +61,9 @@ class PolicyWorkflow:
                     pass
             return evidence, "В сводке приведены проверенные фрагменты полиса."
 
-        (narrative, warning), scenarios = await asyncio.gather(
-            _explain_text(),
-            generate_scenarios(fields, self.gigachat),
-        )
+        # Run sequentially so GigaChat rate limits (HTTP 429 on concurrent requests) are not triggered.
+        narrative, warning = await _explain_text()
+        scenarios = await generate_scenarios(fields, self.gigachat)
         result = {"narrative": narrative, "scenarios": scenarios}
         if warning:
             result["warning"] = warning

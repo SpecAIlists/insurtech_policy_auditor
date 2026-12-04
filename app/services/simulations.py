@@ -19,12 +19,34 @@ DEFAULT_SCENARIOS = [
 STATUSES = ("предварительно покрывается", "вероятно не покрывается", "недостаточно данных")
 
 
+def _strip_title_prefix(title: str, event: str) -> str:
+    """Remove a duplicated 'Title:' or 'Title —' prefix from the scenario text."""
+    clean_title = title.strip()
+    clean_event = event.strip()
+    if not clean_title or not clean_event:
+        return clean_event
+    low_title = clean_title.lower()
+    low_event = clean_event.lower()
+    if low_event.startswith(low_title):
+        after = clean_event[len(clean_title):]
+        if after and after[0] in (" ", ":", "—", "–", "-", "."):
+            stripped_after = after.lstrip(" ")
+            if stripped_after and stripped_after[0] in (":", "—", "–", "-", "."):
+                rest = stripped_after.lstrip(" :—–-.")
+                if len(rest) >= 10:
+                    return rest[0].upper() + rest[1:]
+    return clean_event
+
+
 def _split_scenario_text(text: str) -> dict[str, str]:
     clean = " ".join(str(text or "").split())
     if ":" in clean:
         head, tail = clean.split(":", 1)
-        if 2 <= len(head.strip()) <= 48 and len(tail.strip()) >= 5:
-            return {"title": head.strip(), "event": clean}
+        title = head.strip()
+        body = tail.strip()
+        if 2 <= len(title) <= 48 and len(body) >= 10:
+            body = body[0].upper() + body[1:]
+            return {"title": title, "event": body}
     title = clean if len(clean) <= 56 else f"{clean[:53].rstrip()}…"
     return {"title": title, "event": clean}
 
@@ -52,7 +74,10 @@ def normalize_scenarios(raw_scenarios: Any, limit: int = 5) -> list[dict[str, st
             if not event and title:
                 event = title
             if not title and event:
-                title = _split_scenario_text(event)["title"]
+                parsed = _split_scenario_text(event)
+                title, event = parsed["title"], parsed["event"]
+            else:
+                event = _strip_title_prefix(title, event)
         elif isinstance(entry, str):
             parsed = _split_scenario_text(entry)
             title, event = parsed["title"], parsed["event"]
