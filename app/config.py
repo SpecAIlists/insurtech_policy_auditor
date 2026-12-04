@@ -28,6 +28,8 @@ class Settings:
         ca_bundle = os.getenv('GIGACHAT_CA_BUNDLE_FILE', 'certs/Russian_Trusted_Root_CA.cer').strip()
         ca_path = Path(ca_bundle).expanduser()
         self.gigachat_ca_bundle_file = str(ca_path if ca_path.is_absolute() else (BASE_DIR / ca_path).resolve())
+        self.tesseract_cmd = os.getenv('TESSERACT_CMD', 'tesseract')
+        self.ocr_languages = os.getenv('OCR_LANGUAGES', 'rus+eng')
         self.upload_max_mb = int(os.getenv('UPLOAD_MAX_MB', '12'))
         self.max_pdf_pages = int(os.getenv('MAX_PDF_PAGES', '100'))
         self.chroma_dir = os.getenv('CHROMA_DIR', str(BASE_DIR / 'storage' / 'chroma'))

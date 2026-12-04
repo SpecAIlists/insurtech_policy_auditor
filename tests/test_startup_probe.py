@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from app import main
 
 
-def test_startup_probe_warns_and_enables_fallback_without_key(monkeypatch):
+def test_startup_probe_reports_missing_key(monkeypatch):
     monkeypatch.setattr(main, 'llm_client', SimpleNamespace(configured=False))
     asyncio.run(main.probe_gigachat_on_startup())
     assert main.app.state.gigachat_probe['status'] == 'not_configured'

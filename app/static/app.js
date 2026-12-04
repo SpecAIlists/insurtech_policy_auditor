@@ -150,11 +150,11 @@ function renderAnalysis(data) {
   results.classList.remove('is-pending');
   $('resultTitle').textContent = data.file_name || 'Полис разобран';
   $('resultMeta').textContent = `${data.page_count ? data.page_count + ' стр. · ' : ''}извлечено ${Object.values(data.fields || {}).filter(Boolean).length} из ${Object.keys(data.fields || {}).length} типов условий`;
-  $('aiBadge').textContent = data.ai_enabled ? 'ИИ-анализ выполнен' : 'Локальный анализ';
-  $('aiBadge').classList.toggle('local', !data.ai_enabled);
+  const partial = Boolean(data.skipped_pages?.length);
+  $('aiBadge').textContent = partial ? 'Частичный разбор' : 'ИИ-анализ выполнен';
   const warning = $('aiWarning');
   warning.hidden = !data.ai_warning;
-  warning.textContent = data.ai_warning ? 'Расширенный ИИ-анализ недоступен. Для этого документа выполнен локальный анализ.' : '';
+  warning.textContent = data.ai_warning || '';
   renderMarkdown($('narrative'), data.narrative || 'Не удалось подготовить сводку.');
 
   const labels = {
@@ -168,7 +168,7 @@ function renderAnalysis(data) {
   $('fieldCounter').textContent = `${found.length} / ${keys.length}`;
   $('fieldsGrid').innerHTML = keys.map(key => {
     const item = fields[key];
-    const value = item ? formatValue(item.value) : 'Не найдено в извлечённом тексте';
+    const value = item ? formatValue(item.value) : (partial ? 'Не найдено в проверенной части' : 'Не найдено в извлечённом тексте');
     const evidence = item?.evidence ? `<details class="field-evidence"><summary>Фрагмент из полиса</summary><p>${escapeHtml(item.evidence)}</p></details>` : '';
     return `<article class="field-item ${item ? '' : 'missing'}"><div class="field-label">${escapeHtml(labels[key])}</div><div class="field-value">${escapeHtml(value)}</div>${evidence}</article>`;
   }).join('');
@@ -177,7 +177,7 @@ function renderAnalysis(data) {
   const pct = Number(audit.completeness || 0);
   $('auditScore').textContent = `${pct}%`;
   $('auditProgressBar').style.width = `${pct}%`;
-  $('auditCaption').textContent = `Найдено ${audit.found || 0} из ${audit.checked || 0} контрольных блоков. Незаполненные пункты — поводы проверить полный комплект документов, а не автоматические нарушения.`;
+  $('auditCaption').textContent = `${partial ? 'В проверенной части найдено' : 'Найдено'} ${audit.found || 0} из ${audit.checked || 0} контрольных блоков. Незаполненные пункты — поводы проверить полный комплект документов, а не автоматические нарушения.`;
   $('auditNote').textContent = audit.note || '';
   const gaps = audit.gaps || [];
   $('gapsList').innerHTML = gaps.length ? gaps.map(gap => `<div class="gap-item"><span class="gap-dot"></span><div><b>${escapeHtml(gap.label)}</b><p>${escapeHtml(gap.why)} ${escapeHtml(gap.recommendation || '')}</p></div><span class="severity">${escapeHtml(gap.severity || 'проверить')}</span></div>`).join('') : '<div class="audit-footnote">По контрольному списку незаполненных блоков не обнаружено. Всё равно проверьте приложения и полные правила.</div>';
@@ -291,7 +291,6 @@ $('askForm').addEventListener('submit', async (event) => {
     const data = await fetchJson('/api/ask', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({analysis_id:currentAnalysisId, question})});
     const answerParts = [data.answer || 'Ответ не найден.'];
     if (data.sources?.length) answerParts.push('**Источники:**\n' + data.sources.map(source => `- [${source.source}](${source.url})`).join('\n'));
-    if (!data.ai_enabled) answerParts.push('> Расширенный ИИ-анализ недоступен; ответ подготовлен локально.');
     box.classList.remove('is-pending');
     renderMarkdown(box, answerParts.join('\n\n'));
   } catch (error) {
@@ -312,10 +311,10 @@ async function loadStatus() {
       warning.textContent = '';
     } else if (!data.gigachat_configured) {
       warning.hidden = false;
-      warning.textContent = 'Расширенный ИИ-анализ сейчас не подключён. Вы всё равно можете разобрать документ в локальном режиме.';
+      warning.textContent = 'Для разбора PDF задайте GIGACHAT_API_KEY в файле .env и перезапустите сервис.';
     } else if (data.gigachat_probe?.status === 'unavailable') {
       warning.hidden = false;
-      warning.textContent = 'Не удалось подключить расширенный ИИ-анализ. Сервис продолжит работу в локальном режиме.';
+      warning.textContent = 'При запуске GigaChat не ответил. Проверьте настройки подключения и повторите разбор.';
     } else {
       warning.hidden = true;
     }

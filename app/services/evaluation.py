@@ -1,11 +1,10 @@
 from __future__ import annotations
-import json
-from pathlib import Path
 from typing import Any
 
 from app.config import BASE_DIR
+from app.services.auditor import CHECKLIST
 from app.services.extractor import extract_policy_fields
-from app.services.simulations import local_simulation
+from app.services.pdf_parser import read_pages
 
 EXPECTED = {
     'osago-demo': {
@@ -14,7 +13,8 @@ EXPECTED = {
         'insurer': 'ООО «Учебная страховая компания»',
         'policyholder': 'Иванов Иван Иванович',
         'insured': 'ответственность владельца автомобиля',
-                'premium': '8 450 рублей',
+        'insurance_sum': 'в пределах лимитов',
+        'premium': '8 450 рублей',
         'deductible': 'Франшиза не применяется',
         'term': '01.01.2026',
         'territory': 'Российская Федерация',
@@ -64,14 +64,14 @@ def _norm(value: Any) -> str:
     return ' '.join(str(value).lower().replace('ё', 'е').split())
 
 
-def run_metrics() -> dict[str, Any]:
+async def run_metrics(workflow) -> dict[str, Any]:
     sample_dir = BASE_DIR / 'data' / 'samples'
     tp = fp = fn = 0
     per_sample = []
     samples = {}
     for sample_id, expected in EXPECTED.items():
-        text = (sample_dir / f'{sample_id}.txt').read_text(encoding='utf-8')
-        extracted = extract_policy_fields(text)
+        pages = read_pages((sample_dir / f'{sample_id}.pdf').read_bytes())
+        extracted = await extract_policy_fields(pages, workflow.gigachat)
         sample_tp = sample_fp = sample_fn = 0
         for key, item in extracted.items():
             predicted = bool(item and item.get('value'))
@@ -79,7 +79,7 @@ def run_metrics() -> dict[str, Any]:
             if predicted and expected_value is not None:
                 found_value = _norm(item.get('value'))
                 target = _norm(expected_value)
-                if target in found_value or found_value in target or any(t in found_value for t in target.split() if len(t) > 3):
+                if target in found_value:
                     sample_tp += 1
                 else:
                     sample_fp += 1
@@ -92,12 +92,12 @@ def run_metrics() -> dict[str, Any]:
         fp += sample_fp
         fn += sample_fn
         per_sample.append({"sample": sample_id, "precision": round(sample_tp / max(1, sample_tp + sample_fp), 3), "tp": sample_tp, "fp": sample_fp, "fn": sample_fn})
-        samples[sample_id] = (text, extracted)
+        samples[sample_id] = (pages, extracted)
 
     extraction_precision = tp / max(1, tp + fp)
     extraction_recall = tp / max(1, tp + fn)
 
-    kasko_text, kasko_fields = samples['kasko-demo']
+    kasko_pages, _ = samples['kasko-demo']
     scenario_cases = [
         ("Автомобиль получил повреждения в ДТП", "предварительно покрывается"),
         ("Произошёл угон автомобиля", "предварительно покрывается"),
@@ -107,7 +107,7 @@ def run_metrics() -> dict[str, Any]:
     ]
     agreements = 0
     for event, expected_status in scenario_cases:
-        actual = local_simulation(kasko_text, kasko_fields, event)['status']
+        actual = (await workflow.answer(kasko_pages, event, simulation=True))['status']
         agreements += int(actual == expected_status)
     simulation_agreement = agreements / len(scenario_cases)
 
@@ -115,8 +115,7 @@ def run_metrics() -> dict[str, Any]:
     # checklist versus a baseline of the five core items across the three hand-labeled demo contracts.
     baseline_total = 0
     enhanced_total = 0
-    for sample_id, (text, fields) in samples.items():
-        from app.services.auditor import CHECKLIST
+    for _, fields in samples.values():
         core = {"insurance_sum", "covered_risks", "exclusions", "term", "deductible"}
         baseline_total += sum(1 for k in core if not fields.get(k))
         enhanced_total += sum(1 for k, _, _ in CHECKLIST if not fields.get(k))
@@ -127,7 +126,7 @@ def run_metrics() -> dict[str, Any]:
         "extraction_recall": round(extraction_recall, 3),
         "simulation_agreement": round(simulation_agreement, 3),
         "audit_gap_gain_percent": round(audit_gap_gain),
-        "benchmark": "3 учебных полиса, ручная разметка ключевых полей; 5 сценариев КАСКО; локальная версия правил",
+        "benchmark": "3 учебных полиса, ручная разметка ключевых полей; 5 сценариев КАСКО; семантический разбор PDF",
         "samples": per_sample,
         "counts": {"tp": tp, "fp": fp, "fn": fn, "scenario_correct": agreements, "scenario_total": len(scenario_cases), "baseline_gaps": baseline_total, "extended_gaps": enhanced_total},
         "targets": {"extraction_precision": 0.85, "simulation_agreement": 0.8, "audit_gap_gain_percent": 30},

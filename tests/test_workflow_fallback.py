@@ -1,51 +1,22 @@
 import asyncio
+import unittest
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
+from app.services.gigachat import GigaChatError
 from app.services.workflow import PolicyWorkflow
 
 
-def test_no_api_key_returns_warning_and_local_answer():
-    workflow = PolicyWorkflow()
-    workflow.gigachat = SimpleNamespace(configured=False)
-    sample = (
-        "ДОГОВОР КАСКО. Страховая сумма 1 000 000 рублей. "
-        "Покрываются ДТП и угон. Исключение: управление в состоянии опьянения."
-    )
+class AvailabilityTests(unittest.TestCase):
+    def test_no_model_no_report(self):
+        workflow = PolicyWorkflow()
+        workflow.gigachat = SimpleNamespace(configured=False)
+        with self.assertRaisesRegex(GigaChatError, "GIGACHAT_API_KEY"):
+            asyncio.run(workflow.analyze(["Полис"], "a.pdf"))
 
-    result = asyncio.run(workflow.analyze(sample, 'sample.pdf'))
-    assert result['ai_enabled'] is False
-    assert 'GIGACHAT_API_KEY' in result['ai_warning']
-    assert 'Покрываются ДТП и угон' in result['narrative']
-
-    answer = asyncio.run(workflow.answer_question(
-        sample,
-        {'covered_risks': {'value': 'ДТП и угон', 'evidence': 'Покрываются ДТП и угон'}},
-        'Покрываются ли риски ДТП?',
-    ))
-    assert answer['ai_enabled'] is False
-    assert answer['ai_warning']
-    assert 'ДТП и угон' in answer['answer']
-
-
-def test_configured_gigachat_is_used_for_policy_explanation():
-    class FakeGigaChat:
-        configured = True
-
-        def __init__(self):
-            self.called = False
-
-        async def complete(self, prompt, max_tokens=1300):
-            self.called = True
-            assert 'ТЕКСТ ПОЛИСА' in prompt
-            return 'Расшифровка от GigaChat для теста.'
-
-    workflow = PolicyWorkflow()
-    fake_client = FakeGigaChat()
-    workflow.gigachat = fake_client
-    sample = 'ДОГОВОР КАСКО. Покрываются ДТП и угон. Страховая сумма 1 000 000 рублей.'
-
-    result = asyncio.run(workflow.analyze(sample, 'sample.pdf'))
-    assert fake_client.called is True
-    assert result['ai_enabled'] is True
-    assert result['narrative'] == 'Расшифровка от GigaChat для теста.'
-    assert result['ai_warning'] is None
+    def test_failure_after_first_chunk_does_not_return_partial_audit(self):
+        workflow = PolicyWorkflow()
+        workflow.gigachat = AsyncMock()
+        workflow.gigachat.complete.side_effect = ['{"items":[]}', GigaChatError("нет связи")]
+        with self.assertRaisesRegex(GigaChatError, "нет связи"):
+            asyncio.run(workflow.analyze(["Фрагмент. " * 1200], "a.pdf"))
