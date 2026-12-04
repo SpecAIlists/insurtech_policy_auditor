@@ -187,24 +187,45 @@ function renderAnalysis(data) {
   const gaps = audit.gaps || [];
   $('gapsList').innerHTML = gaps.length ? gaps.map(gap => `<div class="gap-item"><span class="gap-dot"></span><div><b>${escapeHtml(gap.label)}</b><p>${escapeHtml(gap.why)} ${escapeHtml(gap.recommendation || '')}</p></div><span class="severity">${escapeHtml(gap.severity || 'проверить')}</span></div>`).join('') : '<div class="audit-footnote">По контрольному списку незаполненных блоков не обнаружено. Всё равно проверьте приложения и полные правила.</div>';
 
+  const stripTitlePrefix = (title, text) => {
+    const cleanTitle = String(title || '').trim();
+    const cleanText = String(text || '').trim();
+    if (!cleanTitle || !cleanText) return cleanText;
+    const lowTitle = cleanTitle.toLowerCase();
+    const lowText = cleanText.toLowerCase();
+    if (lowText.startsWith(lowTitle)) {
+      const after = cleanText.slice(cleanTitle.length).trimStart();
+      if (after && /^[:—–.-]/.test(after)) {
+        const rest = after.replace(/^[\s:—–.-]+/, '');
+        if (rest.length >= 10) return rest.charAt(0).toUpperCase() + rest.slice(1);
+      }
+    }
+    return cleanText;
+  };
+
   const scenarios = (data.scenarios || []).map((item, i) => {
     if (item && typeof item === 'object') {
-      const eventText = String(item.event || item.title || '').trim();
-      const titleText = String(item.title || eventText || `Сценарий ${i + 1}`).trim();
+      const titleText = String(item.title || item.event || `Сценарий ${i + 1}`).trim();
+      const rawEvent = String(item.event || item.title || '').trim();
+      const eventText = stripTitlePrefix(titleText, rawEvent);
       return { title: titleText, event: eventText };
     }
     const raw = String(item ?? '').trim();
     const colon = raw.indexOf(':');
-    const title = colon > 2 && colon < 48
-      ? raw.slice(0, colon).trim()
-      : (raw.length > 56 ? `${raw.slice(0, 53).trim()}…` : (raw || `Сценарий ${i + 1}`));
+    if (colon > 1 && colon < 48) {
+      const title = raw.slice(0, colon).trim();
+      const rest = raw.slice(colon + 1).trim();
+      if (rest.length >= 10) {
+        return { title, event: rest.charAt(0).toUpperCase() + rest.slice(1) };
+      }
+    }
+    const title = raw.length > 56 ? `${raw.slice(0, 53).trim()}…` : (raw || `Сценарий ${i + 1}`);
     return { title, event: raw };
   }).filter(item => item.event.length >= 5);
 
   $('scenarioChips').innerHTML = scenarios.map((s, i) => {
-    const desc = s.event && s.event !== s.title
-      ? `<span class="scenario-chip-desc">${escapeHtml(s.event)}</span>`
-      : '';
+    const sameText = !s.event || s.event.toLowerCase() === s.title.toLowerCase();
+    const desc = sameText ? '' : `<span class="scenario-chip-desc">${escapeHtml(s.event)}</span>`;
     return `<button type="button" class="scenario-chip ${i === 0 ? 'active' : ''}" data-event="${escapeHtml(s.event)}"><span class="scenario-chip-title">${escapeHtml(s.title)}</span>${desc}</button>`;
   }).join('');
   selectedScenario = scenarios[0]?.event || '';
