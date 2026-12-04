@@ -21,7 +21,7 @@ from app.config import BASE_DIR, get_settings
 from app.services.evaluation import run_metrics
 from app.services.gigachat import GigaChatClient, GigaChatError
 from app.services.pdf_parser import PDFParseError, read_pages
-from app.services.simulations import DEFAULT_SCENARIOS
+from app.services.simulations import default_scenario_items
 from app.services.workflow import PolicyWorkflow
 
 logger = logging.getLogger("polis_ponyatno")
@@ -92,8 +92,9 @@ async def _run_analysis(data: bytes, file_name: str) -> dict[str, Any]:
         "analysis_id": analysis_id,
         "page_count": len(pages),
         "pages": pages,
-        "scenarios": DEFAULT_SCENARIOS,
     })
+    if not result.get("scenarios"):
+        result["scenarios"] = default_scenario_items()
     ANALYSES[analysis_id] = result
     # Keep only the latest 50 results in this demo process.
     while len(ANALYSES) > 50:

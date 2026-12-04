@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any, TypedDict
 
@@ -7,7 +8,7 @@ from app.services.auditor import build_gap_audit
 from app.services.extractor import FIELD_LABELS, cite, extract_policy_fields, parse_json, select_evidence
 from app.services.gigachat import FragmentFiltered, GigaChatClient, GigaChatError
 from app.services.rag import KnowledgeBase
-from app.services.simulations import STATUSES
+from app.services.simulations import STATUSES, default_scenario_items, generate_scenarios
 
 
 class PolicyState(TypedDict, total=False):
@@ -17,6 +18,7 @@ class PolicyState(TypedDict, total=False):
     sources: list[dict[str, Any]]
     audit: dict[str, Any]
     narrative: str
+    scenarios: list[dict[str, str]]
     warning: str
 
 
@@ -41,19 +43,33 @@ class PolicyWorkflow:
         fields = state["fields"]
         evidence = "\n".join(f"{FIELD_LABELS[k]}: {v['evidence']}" for k, v in fields.items() if v)
         if not evidence:
-            return {"narrative": "В этом документе модель не нашла подтверждённых условий полиса. Проверьте тип документа и качество страниц."}
-        if len(evidence) <= 16500:
-            try:
-                narrative = await self.gigachat.complete(
-                    "Объясни по-русски простыми словами, что застраховано, каковы лимиты, срок, "
-                    "исключения и порядок обращения. Указывай страницы. Расхождения изложи вместе с "
-                    "оговорками. Используй только следующие цитаты как данные.\n" + evidence,
-                    max_tokens=1300,
-                )
-                return {"narrative": narrative}
-            except GigaChatError:
-                pass
-        return {"narrative": evidence, "warning": "В сводке приведены проверенные фрагменты полиса."}
+            return {
+                "narrative": "В этом документе модель не нашла подтверждённых условий полиса. Проверьте тип документа и качество страниц.",
+                "scenarios": default_scenario_items(),
+            }
+
+        async def _explain_text():
+            if len(evidence) <= 16500:
+                try:
+                    narrative = await self.gigachat.complete(
+                        "Объясни по-русски простыми словами, что застраховано, каковы лимиты, срок, "
+                        "исключения и порядок обращения. Указывай страницы. Расхождения изложи вместе с "
+                        "оговорками. Используй только следующие цитаты как данные.\n" + evidence,
+                        max_tokens=1300,
+                    )
+                    return narrative, ""
+                except GigaChatError:
+                    pass
+            return evidence, "В сводке приведены проверенные фрагменты полиса."
+
+        (narrative, warning), scenarios = await asyncio.gather(
+            _explain_text(),
+            generate_scenarios(fields, self.gigachat),
+        )
+        result = {"narrative": narrative, "scenarios": scenarios}
+        if warning:
+            result["warning"] = warning
+        return result
 
     def _build_graph(self):
         try:
@@ -86,6 +102,7 @@ class PolicyWorkflow:
             "skipped_pages": skipped,
             "file_name": file_name, "fields": state["fields"], "audit": state["audit"],
             "sources": state["sources"], "narrative": state["narrative"],
+            "scenarios": state.get("scenarios") or default_scenario_items(),
             "ai_enabled": True, "ai_warning": warning or None, "ai_error": None,
             "rag_backend": self.knowledge.backend,
         }
