@@ -225,7 +225,7 @@ function renderAnalysis(data) {
 
   $('scenarioChips').innerHTML = scenarios.map((s, i) => {
     const sameText = !s.event || s.event.toLowerCase() === s.title.toLowerCase();
-    const desc = sameText ? '' : `<span class="scenario-chip-desc">${escapeHtml(s.event)}</span>`;
+    const desc = sameText ? '' : `\n<span class="scenario-chip-desc">${escapeHtml(s.event)}</span>`;
     return `<button type="button" class="scenario-chip ${i === 0 ? 'active' : ''}" data-event="${escapeHtml(s.event)}"><span class="scenario-chip-title">${escapeHtml(s.title)}</span>${desc}</button>`;
   }).join('');
   selectedScenario = scenarios[0]?.event || '';
