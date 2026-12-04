@@ -156,10 +156,12 @@ h1 { font-size: 48px; line-height: 1.18; margin: 19px 0 18px; }
 .severity { grid-column: 2; font-size: 12px; }
 .audit-footnote { font-size: 13px; line-height: 1.6; padding: 13px; }
 .section-intro { font-size: 15px; line-height: 1.65; margin: 0 0 17px; }
-.scenario-chips { display: grid; grid-template-columns: minmax(0,1fr); gap: 9px; margin-bottom: 15px; }
-.scenario-chip { width: 100%; text-align: left; border-radius: 10px; padding: 12px 15px; font-size: 15px; display: flex; flex-direction: column; gap: 3px; }
-.scenario-chip-title { font-weight: 700; color: #194b3e; }
-.scenario-chip-desc { font-size: 13px; line-height: 1.45; color: #4e6f64; }
+.scenario-chips { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; margin-bottom: 16px; }
+.scenario-chip { width: 100%; text-align: left; border-radius: 12px; padding: 14px 17px; font-size: 15px; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; background: #f5faf7; transition: background .18s ease, box-shadow .18s ease, transform .15s ease; }
+.scenario-chip:hover { background: #eaf4ee; }
+.scenario-chip.active { background: #ddefe4; box-shadow: inset 4px 0 0 #087a61, 0 4px 14px rgba(8,122,97,.08); }
+.scenario-chip-title { display: block; font-size: 15px; font-weight: 700; line-height: 1.35; color: #163d34; }
+.scenario-chip-desc { display: block; font-size: 14px; font-weight: 400; line-height: 1.5; color: #4a6b60; }
 .scenario-chip.active .scenario-chip-title { color: #075945; }
 .scenario-chip.active .scenario-chip-desc { color: #2a5d4f; }
 .custom-event { font-size: 16px; padding: 14px 15px; min-height: 88px; border-radius: 11px; }
