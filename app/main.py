@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
@@ -21,6 +21,7 @@ from app.config import BASE_DIR, get_settings
 from app.services.comparison import recommend
 from app.services.evaluation import run_metrics
 from app.services.gigachat import GigaChatClient, GigaChatError
+from app.services.handwriting import photo, reviewed_pages, transcribe_pages
 from app.services.pdf_parser import PDFParseError, read_pages
 from app.services.simulations import default_scenario_items
 from app.services.workflow import PolicyWorkflow
@@ -48,7 +49,7 @@ async def app_lifespan(application: FastAPI):
 
 app = FastAPI(
     title=settings.app_name,
-    version="1.1.0",
+    version="1.2.0",
     description="Учебный сервис для разбора страховых полисов",
     lifespan=app_lifespan,
 )
@@ -86,20 +87,34 @@ async def model_connection_error(request, exc):
     return JSONResponse(status_code=503, content={"detail": "Нет соединения с GigaChat. Проверьте сеть и настройки TLS, затем повторите запрос."})
 
 
-async def _run_analysis(data: bytes, file_name: str) -> dict[str, Any]:
-    try:
-        pages = await run_in_threadpool(read_pages, data, settings.max_pdf_pages)
-    except PDFParseError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+@app.exception_handler(PDFParseError)
+async def document_error(request, exc):
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+
+async def _run_analysis(data: bytes, file_name: str, reviewed=None) -> dict[str, Any]:
+    if data.startswith(b'%PDF'):
+        pages = await run_in_threadpool(read_pages, data, settings.max_pdf_pages, reviewed=reviewed)
+    else:
+        if not reviewed or set(reviewed) != {1}:
+            raise PDFParseError("Для фото сначала включите распознавание и проверьте текст.")
+        await run_in_threadpool(photo, data, render=False)
+        pages = [reviewed[1]]
     result = await workflow.analyze(pages, file_name)
+    if reviewed:
+        note = ("На стр. " + ", ".join(map(str, sorted(reviewed)))
+                + " использована подтверждённая расшифровка. Сверяйте цитаты с оригиналом.")
+        result["ai_warning"] = " ".join(filter(None, (result.get("ai_warning"), note)))
     analysis_id = str(uuid.uuid4())
     result.update({
         "analysis_id": analysis_id,
         "page_count": len(pages),
         "pages": pages,
     })
+    fields = result["fields"]
+    result["presets"] = default_scenario_items(fields, pages[0][:600])
     if not result.get("scenarios"):
-        result["scenarios"] = default_scenario_items()
+        result["scenarios"] = result["presets"]
     ANALYSES[analysis_id] = result
     # Keep only the latest 50 results in this demo process.
     while len(ANALYSES) > 50:
@@ -114,7 +129,6 @@ async def index(request: Request):
         "app_name": settings.app_name,
         "upload_limit": settings.upload_max_mb, "pages_limit": settings.max_pdf_pages,
         "samples": [{"id": key, **value} for key, value in SAMPLE_META.items()],
-        "presets": default_scenario_items(),
     })
 
 
@@ -190,17 +204,31 @@ async def analyze_sample(sample_id: str):
     return await _run_analysis(path.read_bytes(), f"{path.name} (учебный образец)")
 
 
-@app.post('/api/analyze')
-async def analyze_upload(file: UploadFile = File(...)):
-    if not file.filename or not file.filename.lower().endswith('.pdf'):
-        raise HTTPException(status_code=400, detail='Загрузите файл в формате PDF.')
+async def _upload(file: UploadFile) -> bytes:
+    name = (file.filename or '').lower()
+    if not name.endswith(('.pdf', '.jpg', '.jpeg', '.png')):
+        raise HTTPException(status_code=400, detail='Загрузите PDF, JPG или PNG.')
     max_bytes = settings.upload_max_mb * 1024 * 1024
     data = await file.read(max_bytes + 1)
     if len(data) > max_bytes:
         raise HTTPException(status_code=413, detail=f'Размер файла превышает {settings.upload_max_mb} МБ.')
-    if not data.startswith(b'%PDF'):
-        raise HTTPException(status_code=400, detail='Файл не похож на PDF.')
-    return await _run_analysis(data, file.filename)
+    if name.endswith('.pdf') != data.startswith(b'%PDF'):
+        raise HTTPException(status_code=400, detail='Содержимое файла не соответствует формату.')
+    return data
+
+
+@app.post('/api/handwriting')
+async def handwriting(file: UploadFile = File(...), pages: str = Form("", max_length=600)):
+    data = await _upload(file)
+    return {"pages": await transcribe_pages(workflow.gigachat, data, data.startswith(b'%PDF'),
+                                             pages, settings.max_pdf_pages)}
+
+
+@app.post('/api/analyze')
+async def analyze_upload(file: UploadFile = File(...), transcript: str | None = Form(None)):
+    data = await _upload(file)
+    reviewed = reviewed_pages(transcript, settings.max_pdf_pages)
+    return await _run_analysis(data, file.filename, reviewed)
 
 
 def _get_analysis(analysis_id: str):

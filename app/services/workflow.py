@@ -42,11 +42,12 @@ class PolicyWorkflow:
 
     async def _explain_node(self, state):
         fields = state["fields"]
+        hint = state["pages"][0][:600]
         evidence = "\n".join(f"{FIELD_LABELS[k]}: {v['evidence']}" for k, v in fields.items() if v)
         if not evidence:
             return {
                 "narrative": "В этом документе модель не нашла подтверждённых условий полиса. Проверьте тип документа и качество страниц.",
-                "scenarios": default_scenario_items(),
+                "scenarios": default_scenario_items(fields, hint),
             }
 
         async def _explain_text():
@@ -65,7 +66,7 @@ class PolicyWorkflow:
 
         # Run sequentially so GigaChat rate limits (HTTP 429 on concurrent requests) are not triggered.
         narrative, warning = await _explain_text()
-        scenarios = await generate_scenarios(fields, self.gigachat)
+        scenarios = await generate_scenarios(fields, self.gigachat, hint=hint)
         result = {"narrative": narrative, "scenarios": scenarios}
         if warning:
             result["warning"] = warning
@@ -102,7 +103,7 @@ class PolicyWorkflow:
             "skipped_pages": skipped,
             "file_name": file_name, "fields": state["fields"], "audit": state["audit"],
             "sources": state["sources"], "narrative": state["narrative"],
-            "scenarios": state.get("scenarios") or default_scenario_items(),
+            "scenarios": state["scenarios"],
             "ai_enabled": True, "ai_warning": warning or None, "ai_error": None,
             "rag_backend": self.knowledge.backend,
         }

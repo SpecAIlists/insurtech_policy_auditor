@@ -234,6 +234,26 @@ footer > span:first-child { font-size: 16px; }
   .simulation-panel .quiet-note { text-align: left; overflow-wrap: anywhere; }
 }
 
+.handwriting-options { margin: 0 0 16px; }
+#handwritingOptions { padding: 14px; background: var(--mint-2); border-radius: 12px; margin-top: 8px; }
+#handwritingOptions, #reviewForm { font-size: 15px; }
+#ocrPages { display: block; width: min(100%, 340px); margin-top: 6px; border: 1px solid var(--line); padding: 9px; font-size: 15px; border-radius: 8px; }
+#handwritingOptions p { margin: 10px 0 0; color: var(--muted); }
+#reviewDialog { width: min(740px, 94vw); max-height: 90vh; padding: 24px 24px 0; border: 0; border-radius: 16px; color: var(--ink); }
+#reviewDialog::backdrop { background: rgba(11, 34, 39, .55); }
+#reviewTitle { font-size: 25px; margin: 6px 0; }
+#reviewForm { display: flex; flex-direction: column; max-height: calc(90dvh - 24px); }
+#reviewBody { overflow-y: auto; padding: 6px; margin: 0 -6px; }
+#reviewFile { overflow-wrap: anywhere; }
+#reviewPhoto { display: block; max-width: 100%; max-height: 38vh; margin: 12px auto; }
+#reviewPages label { display: block; font-weight: 600; }
+#reviewPages textarea { margin: 6px 0 12px; font-weight: 400; line-height: 1.55; }
+.review-actions { padding: 14px 0; display: flex; flex-wrap: wrap; gap: 10px; }
+@media (max-width: 480px) {
+  #reviewTitle { font-size: 19px; }
+  .review-actions button { padding: 10px; font-size: 14px; }
+}
+
 /* Startup and interaction motion. */
 @keyframes page-enter { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes soft-pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(8,122,97,0); } 50% { box-shadow: 0 0 0 7px rgba(8,122,97,.08); } }

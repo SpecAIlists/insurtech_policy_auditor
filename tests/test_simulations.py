@@ -9,6 +9,28 @@ from app.services.workflow import PolicyWorkflow
 
 
 class SimulationTests(unittest.TestCase):
+    def test_product_presets_follow_document(self):
+        for kind, expected in [
+            ("КАСКО", "Угон"), ("ОСАГО", "Вред пешеходу"), ("ДМС", "Стоматология"),
+            ("Страхование квартиры", "Залив"), ("Страхование оборудования", "Перевозка"),
+            ("Страхование путешественников", "Багаж"), ("Иное", "Позднее обращение"),
+        ]:
+            items = default_scenario_items({"insurance_type": {"value": kind}})
+            self.assertEqual(len(items), 5)
+            self.assertIn(expected, [s["title"] for s in items])
+            if expected != "Залив":
+                self.assertNotIn("Залив", str(items))
+        self.assertIn("Угон", str(default_scenario_items({"insured": {"value": "автомобиль"}})))
+        self.assertIn("Стоматология", str(default_scenario_items({}, "Полис ДМС")))
+
+    def test_generated_cross_product_event_removed(self):
+        client = AsyncMock(configured=True)
+        client.complete.return_value = json.dumps({"scenarios": [
+            "Залив: квартиру затопили соседи сверху.", "Пожар: загорелся автомобиль."
+        ]})
+        scenarios = asyncio.run(generate_scenarios({"insurance_type": {"value": "КАСКО"}}, client))
+        self.assertEqual([s["title"] for s in scenarios], ["Пожар"])
+
     def test_no_evidence_returns_uncertain_without_guessing(self):
         workflow = PolicyWorkflow()
         workflow.gigachat = AsyncMock()
@@ -58,12 +80,12 @@ class SimulationTests(unittest.TestCase):
         failing = AsyncMock()
         failing.configured = True
         failing.complete.side_effect = GigaChatError("timeout")
-        self.assertEqual(asyncio.run(generate_scenarios(fields, failing)), default_scenario_items())
+        self.assertEqual(asyncio.run(generate_scenarios(fields, failing)), default_scenario_items(fields))
 
         garbage = AsyncMock()
         garbage.configured = True
         garbage.complete.return_value = "Невалидный ответ без JSON"
-        self.assertEqual(asyncio.run(generate_scenarios(fields, garbage)), default_scenario_items())
+        self.assertEqual(asyncio.run(generate_scenarios(fields, garbage)), default_scenario_items(fields))
 
     def test_normalize_scenarios_deduplicates_and_caps_at_five(self):
         raw = [

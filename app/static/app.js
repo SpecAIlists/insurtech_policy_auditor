@@ -122,7 +122,6 @@ const labels = {
 };
 
 const policies = [null, null];
-const presets = JSON.parse($('presetData').textContent);
 let comparing = false;
 let slot = 0;
 let view = '0';
@@ -137,7 +136,7 @@ function post(url, payload) {
 
 function setBusy(value) {
   busy = value;
-  document.querySelectorAll('#start button, #results button, #customEvent, #pdfInput').forEach(el => {
+  document.querySelectorAll('#start button, #results button, #customEvent, #start input').forEach(el => {
     el.disabled = value;
   });
   $('dropZone').setAttribute('aria-disabled', String(value));
@@ -163,7 +162,7 @@ function updatePicker() {
     button.querySelector('span').textContent = policies[index]?.file_name || 'Выберите PDF или пример';
   });
   const action = policies[slot] ? 'Замените' : 'Добавьте';
-  $('slotHint').textContent = `${action} полис ${slot ? 'B' : 'A'} ниже или выберите сразу два PDF. Сравнение откроется автоматически.`;
+  $('slotHint').textContent = `${action} полис ${slot ? 'B' : 'A'} ниже или выберите сразу два файла. Сравнение откроется автоматически.`;
 }
 
 function setMode(pair) {
@@ -192,9 +191,50 @@ function showError(message) {
   $('uploadError').scrollIntoView({behavior:'smooth', block:'center'});
 }
 
+$('handwriting').onchange = () => {
+  $('handwritingOptions').hidden = !$('handwriting').checked;
+};
+
+function reviewTranscript(file, pages, isPhoto) {
+  const dialog = $('reviewDialog');
+  const preview = $('reviewPhoto');
+  $('reviewFile').textContent = file.name;
+  preview.hidden = !isPhoto;
+  if (isPhoto) preview.src = URL.createObjectURL(file);
+  const fields = pages.map(({number, text}) => {
+    const label = document.createElement('label');
+    label.textContent = 'Страница ' + number;
+    const input = document.createElement('textarea');
+    input.className = 'custom-event';
+    input.name = String(number);
+    input.value = text;
+    input.maxLength = 30000;
+    input.rows = Math.min(14, Math.max(5, text.split('\n').length + 1));
+    input.required = true;
+    label.append(input);
+    return label;
+  });
+  $('reviewPages').replaceChildren(...fields);
+  dialog.returnValue = '';
+  return new Promise(resolve => {
+    dialog.onclose = () => {
+      const accepted = dialog.returnValue === 'accept';
+      const transcript = Object.fromEntries(new FormData($('reviewForm')));
+      if (isPhoto) URL.revokeObjectURL(preview.src);
+      preview.removeAttribute('src');
+      $('reviewPages').replaceChildren();
+      $('reviewFile').textContent = '';
+      dialog.onclose = null;
+      resolve(accepted ? transcript : null);
+    };
+    dialog.showModal();
+    $('reviewBody').scrollTop = 0;
+  });
+}
+
 async function analyze(inputs) {
   if (busy || !inputs.length) return;
-  if (inputs.length > 2) return showError('Можно выбрать максимум два PDF.');
+  if (inputs.length > 2) return showError('Можно выбрать максимум два файла.');
   $('uploadError').hidden = true;
   if (inputs.length === 2) {
     comparing = true;
@@ -212,6 +252,20 @@ async function analyze(inputs) {
       } else {
         const form = new FormData();
         form.append('file', input);
+        const isPhoto = /\.(jpe?g|png)$/i.test(input.name);
+        if (isPhoto || $('handwriting').checked) {
+          const label = $('analysisLoadingTitle').textContent;
+          $('analysisLoadingTitle').textContent = 'Распознаём текст · ' + input.name;
+          $('analysisLoadingText').textContent = 'После распознавания откроется окно проверки.';
+          if (!isPhoto) form.append('pages', $('ocrPages').value.trim());
+          const draft = await fetchJson('/api/handwriting', {method:'POST', body:form});
+          const reviewed = await reviewTranscript(input, draft.pages, isPhoto);
+          if (!reviewed) { failed = true; break; }
+          form.delete('pages');
+          form.append('transcript', JSON.stringify(reviewed));
+          $('analysisLoadingTitle').textContent = label;
+          $('analysisLoadingText').textContent = 'Извлекаем условия и подбираем сценарии…';
+        }
         result = await fetchJson('/api/analyze', {method:'POST', body:form});
       }
       policies[slot] = result;
@@ -223,6 +277,7 @@ async function analyze(inputs) {
     showError(error.message);
   } finally {
     showLoading(false);
+    $('analysisLoadingText').textContent = 'Извлекаем условия и подбираем сценарии…';
     setBusy(false);
     updatePicker();
   }
@@ -388,11 +443,19 @@ function renderScenarios() {
     }).join('');
     return chips ? `<h4>${title}</h4>${chips}` : '';
   };
-  const tailored = activeIndices().map(i => {
-    const items = policies[i].scenarios.filter(item => !presets.some(p => p.event === item.event));
-    return group(view === 'both' ? `Из полиса ${i ? 'B' : 'A'}` : 'По вашему полису', items);
+  const indices = activeIndices();
+  const common = view === 'both' && JSON.stringify(policies[0].presets) === JSON.stringify(policies[1].presets);
+  const groups = indices.map(i => {
+    const {scenarios = [], presets = []} = policies[i];
+    const items = scenarios.filter(item => !presets.some(p => p.event === item.event));
+    const side = i ? 'B' : 'A';
+    const tailored = group(view === 'both' ? `Из полиса ${side}` : 'По вашему полису', items);
+    if (common) return tailored;
+    const title = view === 'both' ? `Типовые события · полис ${side}` : 'Типовые события';
+    return tailored + group(title, presets);
   });
-  $('scenarioChips').innerHTML = tailored.join('') + group('Типовые события', presets);
+  if (common) groups.push(group('Типовые события для обоих полисов', policies[0].presets || []));
+  $('scenarioChips').innerHTML = groups.join('');
   $('customEvent').value = '';
   chooseScenario($('scenarioChips').querySelector('button'));
 }

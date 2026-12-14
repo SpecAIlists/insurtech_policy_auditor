@@ -167,14 +167,17 @@ def _page_text(page) -> str:
     return text
 
 
-def read_pages(data: bytes, max_pages: int = 100) -> list[str]:
+def read_pages(data: bytes, max_pages: int = 100, *, reviewed: dict[int, str] | None = None) -> list[str]:
     try:
         with _pdf_lock, pdf.open(stream=data, filetype="pdf") as doc:
             if doc.needs_pass:
                 raise PDFParseError("PDF защищён паролем. Загрузите копию с открытым доступом.")
             if len(doc) > max_pages:
                 raise PDFParseError(f"В PDF {len(doc)} страниц, лимит сервиса — {max_pages}.")
-            pages = [_page_text(page) for page in doc]
+            reviewed = reviewed or {}
+            if any(not 1 <= i <= len(doc) for i in reviewed):
+                raise PDFParseError("Номер распознанной страницы вне документа.")
+            pages = [reviewed[i] if i in reviewed else _page_text(page) for i, page in enumerate(doc, 1)]
             if not any(pages):
                 raise PDFParseError("В документе не найден читаемый текст.")
             return pages

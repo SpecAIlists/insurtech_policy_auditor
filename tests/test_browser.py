@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from app.config import BASE_DIR
 from app.main import app
+from app.services.simulations import default_scenario_items
 
 
 @pytest.mark.skipif(os.getenv("RUN_BROWSER_TEST") != "1", reason="requires Playwright and Chrome")
@@ -18,18 +19,24 @@ def test_policy_switching_and_all_scenario_buttons():
     errors = []
     documents = []
     pairs = []
+    uploads = []
 
     def serve(route):
         path = urlparse(route.request.url).path
         if path == "/api/health":
             return route.fulfill(json={"gigachat_available": True})
+        if path == "/api/handwriting":
+            return route.fulfill(json={"pages": [{"number": 1, "text": "Лимит 15500"}]})
         if path.startswith("/api/analyze"):
             key = str(len(documents))
+            if path == "/api/analyze":
+                uploads.append(route.request.post_data_buffer)
             documents.append(path)
             return route.fulfill(json={
                 "analysis_id": key, "file_name": f"Полис-{key}.pdf",
                 "fields": {"premium": {"value": f"{key} руб.", "evidence": "Стр. 1"}},
                 "scenarios": [{"title": f"Случай {key}", "event": f"Описание {key}"}],
+                "presets": default_scenario_items(hint="ОСАГО" if key == "1" else "КАСКО"),
             })
         if path == "/api/compare":
             pairs.append(route.request.post_data_json["analysis_ids"])
@@ -84,7 +91,9 @@ def test_policy_switching_and_all_scenario_buttons():
         expect(page.locator("#recommendationText")).to_contain_text("Сравнение готово")
         page.check("#onlyDifferences")
         expect(page.locator(".compare-row")).to_have_count(1)
-        check_chips(["0", "1"], 7)
+        check_chips(["0", "1"], 12)
+        expect(page.locator("#scenarioChips")).not_to_contain_text("квартир")
+        expect(page.locator("#scenarioChips")).to_contain_text("Вред пешеходу")
         page.fill("#customEvent", "Сбой")
         run.click()
         expect(page.locator("#outcome0")).to_contain_text("Тайм-аут")
@@ -103,5 +112,19 @@ def test_policy_switching_and_all_scenario_buttons():
         expect(page.locator("#pairNames")).to_contain_text("Полис-3.pdf")
         expect(run).to_be_enabled()
         assert pairs[-1] == ["2", "3"]
+        expect(chips).to_have_count(7)
+        page.click("#singleMode")
+        page.check("#handwriting")
+        page.fill("#ocrPages", "1")
+        page.set_input_files("#pdfInput", samples / "kasko-demo.pdf")
+        expect(page.locator("#reviewDialog")).to_be_visible()
+        page.click('#reviewForm [value="cancel"]')
+        expect(run).to_be_enabled()
+        assert len(uploads) == 2
+        page.set_input_files("#pdfInput", samples / "kasko-demo.pdf")
+        page.fill("#reviewPages textarea", "Лимит 15000")
+        page.click('#reviewForm [value="accept"]')
+        expect(page.locator("#resultTitle")).to_have_text("Полис-4.pdf")
+        assert b"15000" in uploads[-1] and b"15500" not in uploads[-1]
         assert not errors
         browser.close()
