@@ -10,9 +10,10 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from app import main
+from app.services.extractor import _claim_vehicle
 from app.services.gigachat import GigaChatClient, GigaChatError
 from app.services.handwriting import page_numbers
-from app.services.pdf_parser import PDFParseError
+from app.services.pdf_parser import PDFParseError, read_pages
 
 api = TestClient(main.app)
 
@@ -42,11 +43,21 @@ def test_mixed_pdf_only_sends_selected_page_and_uses_corrected_text():
         doc.new_page().insert_text((20, 50), "Original layer")
         files = {"file": ("sample.pdf", doc.tobytes(), "application/pdf")}
 
-    with patch.object(main.workflow, "gigachat", AsyncMock()) as model:
+    with patch.object(main.workflow, "gigachat", AsyncMock()) as model, patch.object(
+        main.workflow, "analyze", return_value={"fields": {}}
+    ) as analyze:
+        async def first_pass(*args):
+            model.transcribe.assert_not_awaited()
+            return {"fields": {}}
+        analyze.side_effect = first_pass
         model.transcribe.return_value = "Сумма 1500"
         draft = api.post("/api/handwriting", files=files, data={"pages": "2"})
-        assert draft.json() == {"pages": [{"number": 2, "text": "Сумма 1500"}]}
+        analyze.assert_awaited_once_with(["Printed first page", "Original layer"], "sample.pdf")
+        assert draft.json()["pages"] == [{"number": 2, "text": "Original layer", "has_base": True,
+                                         "suggestions": "Сумма 1500", "warning": ""}]
+        assert draft.json()["baseline"]["analysis_id"] in main.ANALYSES
         model.transcribe.assert_awaited_once()
+        assert model.transcribe.await_args.kwargs["original"] == "Original layer"
         assert model.transcribe.await_args.args[0].startswith(b"\xff\xd8")
         model.complete.assert_not_awaited()
 
@@ -59,6 +70,76 @@ def test_mixed_pdf_only_sends_selected_page_and_uses_corrected_text():
         for invalid in ("{}", "bad", '{"1":" "}', '{"3":"A"}', '{"1":100}'):
             assert api.post("/api/analyze", files=files, data={"transcript": invalid}).status_code == 422
         analyze.assert_awaited_once()
+
+
+def test_preview_is_local_and_uses_physical_page_number():
+    with pdf.open() as doc:
+        doc.new_page()
+        second = doc.new_page(width=400, height=200)
+        second.draw_rect(second.rect, fill=(1, 0, 0))
+        files = {"file": ("sample.pdf", doc.tobytes())}
+    with patch.object(main.workflow, "gigachat", AsyncMock()) as model:
+        result = api.post("/api/handwriting/preview", files=files, data={"page": 2})
+        assert result.headers["cache-control"] == "no-store"
+        image = Image.open(io.BytesIO(result.content))
+        assert image.width == 2 * image.height
+        assert image.getpixel((100, 100))[0] > 245 and image.getpixel((100, 100))[1] < 10
+        for invalid in [0, 3]:
+            assert api.post("/api/handwriting/preview", files=files, data={"page": invalid}).status_code == 422
+        model.transcribe.assert_not_awaited()
+
+
+def test_visual_failure_preserves_pdf_text():
+    with pdf.open() as doc:
+        doc.new_page().insert_text((20, 50), "Hyundai Solaris")
+        files = {"file": ("sample.pdf", doc.tobytes())}
+    with patch.object(main.workflow, "gigachat", AsyncMock()) as model, patch.object(
+        main.workflow, "analyze", return_value={"fields": {}}
+    ):
+        model.transcribe.side_effect = GigaChatError("Ошибка модели")
+        page = api.post("/api/handwriting", files=files).json()["pages"][0]
+        assert page["text"] == "Hyundai Solaris" and not page["suggestions"]
+        assert "Ошибка модели" in page["warning"]
+
+
+def test_corrupt_labels_use_ocr_without_overwriting_native_values():
+    with pdf.open() as doc:
+        page = doc.new_page()
+        for i in range(5):
+            page.insert_text((20, 50 + i * 18), '!"#$%' * 9, fontname="cour")
+        page.insert_text((20, 200), "Hyundai Solaris", fontname="helv")
+        data = doc.tobytes()
+    tsv = ("5\t1\t1\t1\t1\t1\t65\t135\t75\t25\t91\tМодель\n"
+           "5\t1\t1\t1\t1\t2\t65\t615\t75\t25\t80\tHynndai")
+    with patch("app.services.pdf_parser._ocr", return_value=tsv):
+        assert read_pages(data) == ["Модель\nHyundai Solaris"]
+    with patch("app.services.pdf_parser._ocr", side_effect=PDFParseError("No OCR")):
+        assert read_pages(data) == ["Hyundai Solaris"]
+
+
+def test_unreadable_scan_requires_review_of_vision_draft():
+    with pdf.open() as doc:
+        doc.new_page()
+        files = {"file": ("sample.pdf", doc.tobytes())}
+    with patch.object(main.workflow, "gigachat", AsyncMock()) as model, patch.object(
+        main.workflow, "analyze"
+    ) as analyze, patch("app.services.pdf_parser._ocr", side_effect=PDFParseError("No OCR")):
+        model.transcribe.return_value = "Скан"
+        draft = api.post("/api/handwriting", files=files).json()
+        analyze.assert_not_awaited()
+        assert draft["baseline"] is None
+        assert draft["pages"][0]["text"] == "Скан" and not draft["pages"][0]["has_base"]
+        assert model.transcribe.await_args.kwargs["original"] == ""
+
+
+def test_claim_vehicle_requires_unambiguous_label_and_keeps_model_verbatim():
+    text = ("Сообщаю о повреждении/хищении ТС (ДО)\nHyundai Solaris VIN XTA2106\n"
+            "(марка, модель автомобиля)\nВторой участник BMW")
+    assert _claim_vehicle(["", text], []) == [
+        {"value": "Hyundai Solaris", "quote": "Hyundai Solaris VIN XTA2106", "pages": [2]}]
+    assert not _claim_vehicle([text, text.replace("Hyundai", "Other")], [])
+    assert not _claim_vehicle([text], [1])
+    assert not _claim_vehicle([text.split("\n", 1)[1]], [])
 
 
 @pytest.mark.parametrize("fmt", ["JPEG", "PNG"])

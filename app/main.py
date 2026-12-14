@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -21,7 +21,7 @@ from app.config import BASE_DIR, get_settings
 from app.services.comparison import recommend
 from app.services.evaluation import run_metrics
 from app.services.gigachat import GigaChatClient, GigaChatError
-from app.services.handwriting import photo, reviewed_pages, transcribe_pages
+from app.services.handwriting import pdf_page, photo, prepare_pdf, reviewed_pages, transcribe_pages
 from app.services.pdf_parser import PDFParseError, read_pages
 from app.services.simulations import default_scenario_items
 from app.services.workflow import PolicyWorkflow
@@ -49,7 +49,7 @@ async def app_lifespan(application: FastAPI):
 
 app = FastAPI(
     title=settings.app_name,
-    version="1.2.0",
+    version="1.3.0",
     description="Учебный сервис для разбора страховых полисов",
     lifespan=app_lifespan,
 )
@@ -100,6 +100,10 @@ async def _run_analysis(data: bytes, file_name: str, reviewed=None) -> dict[str,
             raise PDFParseError("Для фото сначала включите распознавание и проверьте текст.")
         await run_in_threadpool(photo, data, render=False)
         pages = [reviewed[1]]
+    return await _analyze_pages(pages, file_name, reviewed)
+
+
+async def _analyze_pages(pages: list[str], file_name: str, reviewed=None) -> dict[str, Any]:
     result = await workflow.analyze(pages, file_name)
     if reviewed:
         note = ("На стр. " + ", ".join(map(str, sorted(reviewed)))
@@ -220,8 +224,26 @@ async def _upload(file: UploadFile) -> bytes:
 @app.post('/api/handwriting')
 async def handwriting(file: UploadFile = File(...), pages: str = Form("", max_length=600)):
     data = await _upload(file)
-    return {"pages": await transcribe_pages(workflow.gigachat, data, data.startswith(b'%PDF'),
-                                             pages, settings.max_pdf_pages)}
+    numbers, source, baseline = [1], [], None
+    if data.startswith(b'%PDF'):
+        numbers, source = await run_in_threadpool(prepare_pdf, data, pages, settings.max_pdf_pages)
+        if all(source[n - 1] for n in numbers):
+            try:
+                baseline = await _analyze_pages(source, file.filename)
+            except (GigaChatError, httpx.RequestError):
+                # The user can still check the draft and retry analysis after editing.
+                logger.warning("Initial text analysis unavailable during review")
+    draft = await transcribe_pages(workflow.gigachat, data, numbers, source, settings.max_pdf_pages)
+    return {"pages": draft, "baseline": baseline}
+
+
+@app.post('/api/handwriting/preview')
+async def preview_page(file: UploadFile = File(...), page: int = Form(..., ge=1)):
+    data = await _upload(file)
+    if not data.startswith(b'%PDF'):
+        raise PDFParseError("Для просмотра страницы нужен PDF.")
+    image = await run_in_threadpool(pdf_page, data, settings.max_pdf_pages, page)
+    return Response(content=image, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.post('/api/analyze')

@@ -207,40 +207,156 @@ async function requestTranscript(form) {
   }
 }
 
-function reviewTranscript(file, pages, isPhoto) {
+function reviewTranscript(file, {pages, baseline}, isPhoto) {
   const dialog = $('reviewDialog');
   const preview = $('reviewPhoto');
+  const status = $('previewStatus');
+  const editor = $('reviewText');
+  const edits = pages.map(page => page.text);
+  const added = pages.map(() => new Set());
+  const listeners = new AbortController();
+  const on = (id, event, handler) => $(id).addEventListener(event, handler, {signal: listeners.signal});
+  let index = 0, zoom = 100, pending, imageUrl;
   $('reviewFile').textContent = file.name;
-  preview.hidden = !isPhoto;
-  if (isPhoto) preview.src = URL.createObjectURL(file);
-  const fields = pages.map(({number, text}) => {
-    const label = document.createElement('label');
-    label.textContent = 'Страница ' + number;
-    const input = document.createElement('textarea');
-    input.className = 'custom-event';
-    input.name = String(number);
-    input.value = text;
-    input.maxLength = 30000;
-    input.rows = Math.min(14, Math.max(5, text.split('\n').length + 1));
-    input.required = true;
-    label.append(input);
-    return label;
-  });
-  $('reviewPages').replaceChildren(...fields);
   dialog.returnValue = '';
+
+  function releaseImage() {
+    pending?.abort();
+    preview.hidden = true;
+    preview.removeAttribute('src');
+    if (imageUrl) URL.revokeObjectURL(imageUrl);
+    imageUrl = null;
+  }
+
+  async function loadOriginal(number) {
+    releaseImage();
+    const request = pending = new AbortController();
+    status.textContent = 'Загружаем оригинал…';
+    try {
+      let blob = file;
+      if (!isPhoto) {
+        const form = new FormData();
+        form.append('file', file);
+        form.append('page', number);
+        const response = await fetch(handwriting.dataset.url + '/preview', {
+          method: 'POST', body: form, signal: request.signal
+        });
+        if (!response.ok) throw new Error();
+        blob = await response.blob();
+      }
+      if (request.signal.aborted) return;
+      imageUrl = URL.createObjectURL(blob);
+      preview.src = imageUrl;
+      await preview.decode();
+      if (request.signal.aborted) return;
+      status.textContent = '';
+      preview.hidden = false;
+      $('reviewOriginal').scrollTo(0, 0);
+    } catch {
+      if (!request.signal.aborted) status.textContent = 'Не удалось открыть оригинал. Сверьте текст с исходным файлом.';
+    }
+  }
+
+  function setZoom(value) {
+    zoom = value;
+    preview.style.width = value + '%';
+    $('zoomFit').textContent = value + '%';
+    $('zoomOut').disabled = value <= 50;
+    $('zoomIn').disabled = value >= 300;
+  }
+
+  function save() {
+    edits[index] = editor.value;
+    editor.setCustomValidity('');
+    $('resetText').disabled = editor.value === pages[index].text;
+    const changed = pages.some((page, i) => !page.has_base || edits[i] !== page.text);
+    const insured = baseline?.fields?.insured?.value;
+    $('reviewHint').textContent = !changed && baseline
+      ? (insured ? 'Объект из текста PDF · ' + insured : 'Без правок сохраним исходный разбор PDF.')
+      : 'Проверьте суммы, даты, номера и названия перед подтверждением.';
+  }
+
+  function showPage(i) {
+    index = i;
+    const page = pages[i];
+    $('reviewNumber').textContent = 'Страница ' + page.number + (pages.length > 1 ? ' · ' + (i + 1) + ' из ' + pages.length : '');
+    $('prevPage').hidden = $('nextPage').hidden = pages.length === 1;
+    $('prevPage').disabled = i === 0;
+    $('nextPage').disabled = i === pages.length - 1;
+    editor.value = edits[i];
+    editor.scrollTop = 0;
+    save();
+    const lines = [...new Set((page.suggestions || '').split('\n').map(s => s.trim()).filter(Boolean))];
+    $('reviewWarning').textContent = page.warning || (!page.has_base
+      ? 'Текст распознан по изображению. Сверьте его с оригиналом.'
+      : lines.length ? '' : 'GigaChat не нашёл дополнительных пометок.');
+    $('reviewSuggestions').hidden = !lines.length;
+    $('suggestionLines').replaceChildren(...lines.map(line => {
+      const row = document.createElement('div');
+      const text = document.createElement('span');
+      text.textContent = line;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.disabled = added[i].has(line);
+      button.textContent = button.disabled ? 'Добавлено' : 'Добавить';
+      button.onclick = () => {
+        const next = editor.value.trimEnd() + '\n' + line;
+        if (next.length > editor.maxLength) {
+          $('reviewWarning').textContent = 'Сократите текст страницы до 30 000 символов.';
+          return;
+        }
+        added[i].add(line);
+        button.disabled = true;
+        button.textContent = 'Добавлено';
+        editor.value = next;
+        editor.focus();
+        editor.setSelectionRange(next.length - line.length, next.length);
+        editor.scrollTop = editor.scrollHeight;
+        save();
+      };
+      row.append(text, button);
+      return row;
+    }));
+    $('suggestionLines').scrollTop = 0;
+    loadOriginal(page.number);
+  }
+
+  on('prevPage', 'click', () => showPage(index - 1));
+  on('nextPage', 'click', () => showPage(index + 1));
+  on('zoomIn', 'click', () => setZoom(zoom + 25));
+  on('zoomOut', 'click', () => setZoom(zoom - 25));
+  on('zoomFit', 'click', () => setZoom(100));
+  on('reviewText', 'input', save);
+  on('resetText', 'click', () => {
+    edits[index] = pages[index].text;
+    added[index].clear();
+    showPage(index);
+  });
+  on('reviewForm', 'submit', event => {
+    if (event.submitter?.value !== 'accept') return;
+    const invalid = edits.findIndex(s => !s.trim() || s.trim().length > editor.maxLength);
+    if (invalid < 0) return;
+    event.preventDefault();
+    if (invalid !== index) showPage(invalid);
+    editor.setCustomValidity('Введите от 1 до 30 000 символов на странице.');
+    editor.reportValidity();
+  });
   return new Promise(resolve => {
-    dialog.onclose = () => {
-      const accepted = dialog.returnValue === 'accept';
-      const transcript = Object.fromEntries(new FormData($('reviewForm')));
-      if (isPhoto) URL.revokeObjectURL(preview.src);
-      preview.removeAttribute('src');
-      $('reviewPages').replaceChildren();
-      $('reviewFile').textContent = '';
-      dialog.onclose = null;
-      resolve(accepted ? transcript : null);
-    };
+    on('reviewDialog', 'close', () => {
+      const transcript = {};
+      pages.forEach((page, i) => {
+        if (!page.has_base || edits[i] !== page.text) transcript[page.number] = edits[i];
+      });
+      listeners.abort();
+      releaseImage();
+      $('suggestionLines').replaceChildren();
+      editor.value = '';
+      $('reviewFile').textContent = $('reviewHint').textContent = $('reviewWarning').textContent = '';
+      resolve(dialog.returnValue === 'accept' ? transcript : null);
+    });
+    setZoom(100);
+    showPage(0);
     dialog.showModal();
-    $('reviewBody').scrollTop = 0;
   });
 }
 
@@ -268,17 +384,19 @@ async function analyze(inputs) {
         if (isPhoto || handwriting?.checked) {
           const label = $('analysisLoadingTitle').textContent;
           $('analysisLoadingTitle').textContent = 'Распознаём текст · ' + input.name;
-          $('analysisLoadingText').textContent = 'После распознавания откроется окно проверки.';
+          $('analysisLoadingText').textContent = isPhoto ? 'После распознавания откроется окно проверки.'
+            : 'Сначала разбираем текст PDF, затем ищем рукописные пометки на выбранных страницах…';
           if (!isPhoto) form.append('pages', $('ocrPages').value.trim());
           const draft = await requestTranscript(form);
-          const reviewed = await reviewTranscript(input, draft.pages, isPhoto);
+          const reviewed = await reviewTranscript(input, draft, isPhoto);
           if (!reviewed) { failed = true; break; }
           form.delete('pages');
-          form.append('transcript', JSON.stringify(reviewed));
+          if (Object.keys(reviewed).length) form.append('transcript', JSON.stringify(reviewed));
+          else result = draft.baseline;
           $('analysisLoadingTitle').textContent = label;
           $('analysisLoadingText').textContent = 'Извлекаем условия и подбираем сценарии…';
         }
-        result = await fetchJson('/api/analyze', {method:'POST', body:form});
+        if (!result) result = await fetchJson('/api/analyze', {method:'POST', body:form});
       }
       policies[slot] = result;
       if (!comparing || inputs.length === 2 && slot === 0) policies[1] = null;

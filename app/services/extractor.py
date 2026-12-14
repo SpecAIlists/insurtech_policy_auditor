@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from app.services.gigachat import FragmentFiltered, GigaChatError
@@ -231,6 +232,23 @@ def cite(entry):
     return f'Стр. {pages} · «{entry["quote"]}»'
 
 
+def _claim_vehicle(pages, skipped):
+    """Only trust an unambiguous claimant's vehicle row, never decode a VIN."""
+    matches = []
+    for number, page in enumerate(pages, 1):
+        if skipped and number in skipped:
+            continue
+        lines = [line.strip() for line in page.splitlines() if line.strip()]
+        for heading, row, caption in zip(lines, lines[1:], lines[2:]):
+            if not (re.search(r"сообщаю о (?:повреждении|хищении).*\bТС\b", heading, re.I)
+                    and re.search(r"марка\s*[,/]?\s*модель (?:автомобиля|ТС)\b", caption, re.I)):
+                continue
+            match = re.match(r"^([\w][\w .+/-]{1,79}?)\s+VIN\b", row, re.I)
+            if match and any(c.isalpha() for c in match[1]):
+                matches.append({"value": match[1], "quote": row, "pages": [number]})
+    return matches if len({m["value"].casefold() for m in matches}) == 1 else []
+
+
 async def extract_policy_fields(pages: list[str], client, *, skipped=None) -> dict[str, Any]:
     groups = await select_evidence(
         client, pages, FIELD_LABELS,
@@ -238,6 +256,9 @@ async def extract_policy_fields(pages: list[str], client, *, skipped=None) -> di
         "Извлеки явно указанные реквизиты и условия. Номер бланка, лимит на отдельный риск "
         "и общую сумму различай по контексту. Учитывай наименования колонок, "
         "различай включённые и исключённые риски. Сохраняй область действия каждого лимита. "
+        "В заявлении об убытке по КАСКО поле insured — марка и модель повреждённого ТС "
+        "заявителя, не машина второго участника. Бери их дословно из поля марки и модели, "
+        "не выводи из VIN. Оценка ущерба не является страховой суммой. "
         "Перечень имущества или мест хранения сам по себе не является перечнем страховых рисков. "
         "Взнос — premium. Предел возмещения расходов — insurance_sum. Расходы, которые при "
         "определённом событии владелец оплачивает сам полностью, относятся к exclusions. "
@@ -245,6 +266,9 @@ async def extract_policy_fields(pages: list[str], client, *, skipped=None) -> di
         "В value запиши только значение из нужного столбца. Не возвращай один заголовок без суммы.",
         skipped=skipped,
     )
+    vehicle = _claim_vehicle(pages, skipped)
+    if vehicle:
+        groups["insured"] = vehicle
     fields = {}
     for key, entries in groups.items():
         fields[key] = None

@@ -239,19 +239,44 @@ footer > span:first-child { font-size: 16px; }
 #handwritingOptions, #reviewForm { font-size: 15px; }
 #ocrPages { display: block; width: min(100%, 340px); margin-top: 6px; border: 1px solid var(--line); padding: 9px; font-size: 15px; border-radius: 8px; }
 #handwritingOptions p { margin: 10px 0 0; color: var(--muted); }
-#reviewDialog { width: min(740px, 94vw); max-height: 90vh; padding: 24px 24px 0; border: 0; border-radius: 16px; color: var(--ink); }
+#reviewDialog { width: min(1450px, 96vw); max-width: 100vw; max-height: 100dvh; padding: 0; border: 0; border-radius: 18px; color: var(--ink); }
 #reviewDialog::backdrop { background: rgba(11, 34, 39, .55); }
-#reviewTitle { font-size: 25px; margin: 6px 0; }
-#reviewForm { display: flex; flex-direction: column; max-height: calc(90dvh - 24px); }
-#reviewBody { overflow-y: auto; padding: 6px; margin: 0 -6px; }
-#reviewFile { overflow-wrap: anywhere; }
-#reviewPhoto { display: block; max-width: 100%; max-height: 38vh; margin: 12px auto; }
-#reviewPages label { display: block; font-weight: 600; }
-#reviewPages textarea { margin: 6px 0 12px; font-weight: 400; line-height: 1.55; }
-.review-actions { padding: 14px 0; display: flex; flex-wrap: wrap; gap: 10px; }
-@media (max-width: 480px) {
-  #reviewTitle { font-size: 19px; }
-  .review-actions button { padding: 10px; font-size: 14px; }
+#reviewForm { display: flex; flex-direction: column; height: min(94dvh, 1050px); padding: 18px 24px; }
+.review-bar, .review-tools, .review-actions, #suggestionLines > div { display: flex; align-items: center; gap: 10px; }
+.review-bar, #suggestionLines > div { justify-content: space-between; }
+.review-heading { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.review-heading > div:first-child, .review-pane { min-width: 0; }
+#reviewTitle { font-size: 23px; margin: 0; }
+#reviewFile, #reviewHint { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.review-tools { gap: 5px; white-space: nowrap; }
+#reviewBody { display: grid; grid-template-columns: 1.15fr 1fr; flex: 1; min-height: 0; gap: 22px; }
+.review-pane { display: flex; flex-direction: column; min-height: 0; }
+.review-pane .review-bar { min-height: 52px; font-weight: 600; }
+#reviewForm button[type=button] { font-size: 14px; font-weight: 600; background: var(--mint-2); color: var(--green-dark); border: 1px solid var(--line); min-width: 34px; padding: 5px 9px; border-radius: 8px; cursor: pointer; }
+#reviewForm button[type=button]:hover { background: var(--mint); }
+#reviewOriginal, #reviewText { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+#reviewOriginal { background: var(--mint-2); }
+#previewStatus:not(:empty) { padding: 15px; }
+#reviewPhoto { display: block; margin: 0 auto; max-width: none; background: white; }
+#reviewText { resize: none; font-size: 16px; font-weight: 400; line-height: 1.55; padding: 14px; }
+#reviewWarning:not(:empty), #reviewSuggestions { color: var(--muted); margin-top: 10px; font-size: 14px; }
+#reviewSuggestions { padding: 10px 12px; background: var(--mint-2); border-radius: 10px; overflow: auto; max-height: 40%; }
+#reviewSuggestions strong { color: var(--ink); }
+#suggestionLines > div { margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--line); color: var(--ink); overflow-wrap: anywhere; }
+.review-actions { padding-top: 14px; }
+#reviewHint { flex: 1; }
+@media (max-width: 780px) {
+  #reviewDialog { width: 100vw; border-radius: 0; }
+  #reviewForm { height: 100dvh; padding: 10px 12px; }
+  #reviewBody { grid-template-columns: 1fr; grid-template-rows: 45% 55%; gap: 0; min-height: 440px; }
+  .review-heading, .review-actions { flex-wrap: wrap; gap: 5px; }
+  .review-heading { padding-bottom: 5px; }
+  .review-pane .review-bar { min-height: 42px; }
+  #reviewTitle { font-size: 18px; }
+  #reviewFile, #reviewHint { font-size: 13px; }
+  #reviewHint { flex-basis: 100%; }
+  .review-actions { padding-top: 6px; }
+  .review-actions button { padding: 9px; font-size: 14px; }
 }
 
 /* Startup and interaction motion. */

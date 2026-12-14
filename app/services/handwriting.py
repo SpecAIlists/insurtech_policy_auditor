@@ -11,7 +11,7 @@ from PIL import Image, ImageOps
 from starlette.concurrency import run_in_threadpool
 
 from app.services.gigachat import GigaChatError
-from app.services.pdf_parser import PDFParseError, _pdf_lock
+from app.services.pdf_parser import PDFParseError, _pdf_lock, read_pages
 
 MAX_SIDE = 2200
 MAX_PAGE_TEXT = 30000
@@ -50,7 +50,7 @@ def reviewed_pages(raw: str | None, limit: int) -> dict[int, str]:
         raise PDFParseError("Проверьте текст и номера распознанных страниц.") from exc
 
 
-def _pdf_page(data: bytes, limit: int, number: int | None = None):
+def pdf_page(data: bytes, limit: int, number: int | None = None):
     # Never hold the PyMuPDF lock during a model request or retain an entire book of bitmaps.
     try:
         with _pdf_lock, pdf.open(stream=data, filetype="pdf") as doc:
@@ -58,6 +58,8 @@ def _pdf_page(data: bytes, limit: int, number: int | None = None):
                 raise PDFParseError(f"Нужен PDF без пароля, от 1 до {limit} страниц.")
             if number is None:
                 return len(doc)
+            if not 1 <= number <= len(doc):
+                raise PDFParseError("Номер страницы вне документа.")
             page = doc[number - 1]
             scale = min(3, MAX_SIDE / max(page.rect.width, page.rect.height))
             return page.get_pixmap(matrix=pdf.Matrix(scale, scale), alpha=False).tobytes("jpeg", jpg_quality=91)
@@ -88,19 +90,35 @@ def photo(data: bytes, *, render=True) -> bytes:
         raise PDFParseError("Не удалось прочитать фото. Выберите корректное изображение JPG или PNG.") from exc
 
 
-async def transcribe_pages(client, data: bytes, is_pdf: bool, selection: str, limit: int):
-    count = await run_in_threadpool(_pdf_page, data, limit) if is_pdf else 1
-    numbers = page_numbers(selection, count) if is_pdf else [1]
+def prepare_pdf(data, selection, limit):
+    numbers = page_numbers(selection, pdf_page(data, limit))
+    # A missing OCR engine must not prevent visual recognition of the selected scans.
+    pages = read_pages(data, limit, allow_unreadable=numbers)
+    return numbers, pages
+
+
+async def transcribe_pages(client, data: bytes, numbers, pages, limit: int):
     result = []
     for number in numbers:
-        if is_pdf:
-            jpeg = await run_in_threadpool(_pdf_page, data, limit, number)
+        original = pages[number - 1] if pages else ""
+        if pages:
+            jpeg = await run_in_threadpool(pdf_page, data, limit, number)
         else:
             jpeg = await run_in_threadpool(photo, data)
+        warning = ""
         try:
-            text = await client.transcribe(jpeg)
+            text = await client.transcribe(jpeg, original=original)
         except (GigaChatError, httpx.RequestError) as exc:
             detail = str(exc) if isinstance(exc, GigaChatError) else "Нет связи с GigaChat."
-            raise GigaChatError(f"Страница {number}. {detail}") from exc
-        result.append({"number": number, "text": text})
+            if not original:
+                raise GigaChatError(f"Страница {number}. {detail}") from exc
+            text = ""
+            warning = f"Рукописные пометки не распознаны. {detail} Основной текст сохранён."
+        if original:
+            clean = " ".join(original.casefold().split())
+            text = "\n".join(line for line in text.splitlines()
+                             if " ".join(line.casefold().split()) not in clean
+                             and line.strip().lower() not in {"[нет пометок]", "[нет текста]"})
+        result.append({"number": number, "text": original or text, "has_base": bool(original),
+                       "suggestions": text if original else "", "warning": warning})
     return result

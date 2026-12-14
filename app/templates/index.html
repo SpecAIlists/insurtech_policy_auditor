@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <title>{{ app_name }}</title>
-  <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}?v=20261214-2">
+  <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}?v=20261214-4">
 </head>
 <body>
   <header class="topbar">
@@ -64,7 +64,7 @@
             <div id="handwritingOptions" hidden>
               <label for="ocrPages">Страницы с пометками</label>
               <input id="ocrPages" type="text" maxlength="600" placeholder="Например, 1, 3-5">
-              <p>Оставьте поле пустым для всего PDF. Выбранные страницы передаются в GigaChat как изображения. Перед разбором вы сможете исправить текст. Для двух PDF применится один диапазон.</p>
+              <p>Сначала разберём текст PDF, затем отправим изображения выбранных страниц в GigaChat. Вы сможете сверить пометки с оригиналом и выбрать, что добавить. Оставьте поле пустым для всего PDF. Для двух PDF применится один диапазон.</p>
             </div>
           </div>
           {% else %}
@@ -196,20 +196,53 @@
   </main>
   <dialog id="reviewDialog" aria-labelledby="reviewTitle">
     <form method="dialog" id="reviewForm">
-      <div class="step-label">РАСПОЗНАВАНИЕ GIGACHAT</div>
-      <h2 id="reviewTitle">Проверьте расшифровку</h2>
+      <div class="review-bar review-heading">
+        <div>
+          <h2 id="reviewTitle">Сверьте текст с оригиналом</h2>
+          <div id="reviewFile"></div>
+        </div>
+        <div class="review-tools">
+          <button type="button" id="prevPage" aria-label="Предыдущая выбранная страница">←</button>
+          <span id="reviewNumber" aria-live="polite"></span>
+          <button type="button" id="nextPage" aria-label="Следующая выбранная страница">→</button>
+        </div>
+      </div>
       <div id="reviewBody">
-        <strong id="reviewFile"></strong>
-        <p>Сверьте с оригиналом суммы, даты, номера и пометки. Для этих страниц в анализ, сравнение и «Что если» попадёт только текст ниже.</p>
-        <img id="reviewPhoto" alt="Исходный снимок" hidden>
-        <div id="reviewPages"></div>
+        <div class="review-pane">
+          <div class="review-bar">
+            <strong>Оригинал</strong>
+            <div class="review-tools">
+              <button type="button" id="zoomOut" aria-label="Уменьшить">−</button>
+              <button type="button" id="zoomFit" title="По ширине страницы">100%</button>
+              <button type="button" id="zoomIn" aria-label="Увеличить">+</button>
+            </div>
+          </div>
+          <div id="reviewOriginal" tabindex="0">
+            <div id="previewStatus" role="status"></div>
+            <img id="reviewPhoto" alt="Оригинал страницы" hidden>
+          </div>
+        </div>
+        <div id="reviewPages" class="review-pane">
+          <div class="review-bar">
+            <label for="reviewText">Текст для анализа</label>
+            <button type="button" id="resetText">Вернуть исходный</button>
+          </div>
+          <textarea class="custom-event" id="reviewText" maxlength="30000" spellcheck="false"></textarea>
+          <div id="reviewWarning" role="status"></div>
+          <div id="reviewSuggestions" hidden>
+            <strong>Возможные пометки · GigaChat</strong>
+            <div>Добавьте только те строки, которые видите на странице.</div>
+            <div id="suggestionLines"></div>
+          </div>
+        </div>
       </div>
       <div class="review-actions">
+        <span id="reviewHint"></span>
         <button class="primary-button" value="accept">Подтвердить и разобрать</button>
         <button class="secondary-button" value="cancel" formnovalidate>Отмена</button>
       </div>
     </form>
   </dialog>
-  <script src="{{ url_for('static', path='/app.js') }}?v=20261214-3" defer></script>
+  <script src="{{ url_for('static', path='/app.js') }}?v=20261214-4" defer></script>
 </body>
 </html>

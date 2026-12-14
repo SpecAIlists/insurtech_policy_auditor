@@ -26,7 +26,14 @@ def test_policy_switching_and_all_scenario_buttons():
         if path == "/api/health":
             return route.fulfill(json={"gigachat_available": True})
         if path == "/api/handwriting":
-            return route.fulfill(json={"pages": [{"number": 1, "text": "Лимит 15500"}]})
+            return route.fulfill(json={"pages": [
+                {"number": 1, "text": "Лимит 15500", "has_base": True, "suggestions": "ВАЗ 2106\nПометка"},
+                {"number": 3, "text": "Hyundai Solaris", "has_base": True}],
+                "baseline": {"analysis_id": "pdf", "file_name": "Исходный.pdf",
+                             "fields": {"insured": {"value": "Hyundai Solaris"}}, "presets": []}})
+        if path == "/api/handwriting/preview":
+            return route.fulfill(content_type="image/svg+xml",
+                                 body='<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900"/>')
         if path.startswith("/api/analyze"):
             key = str(len(documents))
             if path == "/api/analyze":
@@ -115,17 +122,40 @@ def test_policy_switching_and_all_scenario_buttons():
         expect(chips).to_have_count(7)
         page.click("#singleMode")
         page.check("#handwriting")
-        page.fill("#ocrPages", "1")
+        page.fill("#ocrPages", "1,3")
         page.set_input_files("#pdfInput", samples / "kasko-demo.pdf")
         expect(page.locator("#reviewDialog")).to_be_visible()
+        expect(page.locator("#reviewPhoto")).to_be_visible()
+        page.set_viewport_size({"width": 375, "height": 790})
+        expect(page.locator("#reviewText")).to_be_in_viewport()
+        expect(page.locator("#reviewForm [value=accept]")).to_be_in_viewport()
+        assert page.locator("#reviewDialog").evaluate("el => el.scrollWidth <= el.clientWidth")
+        page.set_viewport_size({"width": 1280, "height": 800})
+        assert page.locator("#reviewText").bounding_box()["x"] > page.locator("#reviewPhoto").bounding_box()["x"]
+        page.click("#zoomIn")
+        expect(page.locator("#zoomFit")).to_have_text("125%")
+        page.locator("#suggestionLines button").last.click()
+        expect(page.locator("#reviewText")).to_have_value("Лимит 15500\nПометка")
+        page.click("#nextPage")
+        expect(page.locator("#reviewNumber")).to_contain_text("Страница 3")
+        expect(page.locator("#reviewText")).to_have_value("Hyundai Solaris")
+        page.click("#prevPage")
+        expect(page.locator("#reviewText")).to_have_value("Лимит 15500\nПометка")
+        page.click("#resetText")
+        expect(page.locator("#reviewText")).to_have_value("Лимит 15500")
         page.click('#reviewForm [value="cancel"]')
         expect(run).to_be_enabled()
+        assert len(uploads) == 2
+        page.set_input_files("#pdfInput", samples / "kasko-demo.pdf")
+        page.click('#reviewForm [value="accept"]')
+        expect(page.locator("#resultTitle")).to_have_text("Исходный.pdf")
         assert len(uploads) == 2
         page.set_input_files("#pdfInput", samples / "kasko-demo.pdf")
         page.fill("#reviewPages textarea", "Лимит 15000")
         page.click('#reviewForm [value="accept"]')
         expect(page.locator("#resultTitle")).to_have_text("Полис-4.pdf")
         assert b"15000" in uploads[-1] and b"15500" not in uploads[-1]
+        assert b"2106" not in uploads[-1] and b"Hyundai" not in uploads[-1]
         # A tab can outlive a server restart or rollback.
         page.route("**/api/handwriting", lambda route: route.fulfill(status=404, json={"detail": "Not Found"}))
         page.set_input_files("#pdfInput", samples / "kasko-demo.pdf")

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import shutil
 import unicodedata
@@ -20,7 +21,7 @@ class PDFParseError(ValueError):
     pass
 
 
-def _ocr(page, rect, *, required=True) -> str:
+def _ocr(page, rect, *, required=True, positioned=False) -> str:
     settings = get_settings()
     # Limit rendered dimensions even for oversized engineering drawings.
     scale = min(3.2, 3600 / max(rect.width, rect.height, 1))
@@ -35,7 +36,7 @@ def _ocr(page, rect, *, required=True) -> str:
             executable = str(installed)
     try:
         process = subprocess.run(
-            [executable, "stdin", "stdout", "-l", settings.ocr_languages],
+            [executable, "stdin", "stdout", "-l", settings.ocr_languages] + (["tsv"] if positioned else []),
             input=pix.tobytes("png"), capture_output=True, timeout=60, check=False,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
         )
@@ -53,6 +54,60 @@ def _ocr(page, rect, *, required=True) -> str:
     if required and not any(ch.isalnum() for ch in result):
         raise PDFParseError(f"На странице {page.number + 1} есть изображение, но текст не распознан. Проверьте качество скана.")
     return result
+
+
+def _repair_mixed_fonts(page, raw):
+    """Keep legible PDF spans, using positional OCR for corrupt font runs only."""
+    if len(raw) < 150 or sum(raw.count(c) for c in '!"#$%&') < len(raw) * .15:
+        return raw
+    spans = [s for block in page.get_text("dict", flags=0)["blocks"]
+             for line in block.get("lines", []) for s in line["spans"]]
+    fonts = {}
+    for span in spans:
+        fonts.setdefault(span["font"], []).append(span["text"])
+    broken, legacy = set(), set()
+    for name, parts in fonts.items():
+        text = "".join(parts)
+        if text.count("!") >= 8 and sum(text.count(c) for c in '!"#$%&') > len(text) * .2:
+            broken.add(name)
+        elif len(re.findall(r"[À-ÿ]{4,}", text)) >= 3 and not re.search("[а-яА-Я]", text):
+            legacy.add(name)
+    if not broken:
+        return raw
+    tokens = []
+    for span in spans:
+        text = span["text"].strip()
+        if span["font"] in broken or not any(c.isalnum() for c in text):
+            continue
+        if span["font"] in legacy:
+            try:
+                text = text.encode("cp1252").decode("cp1251")
+            except UnicodeError:
+                pass
+        tokens.append((pdf.Rect(span["bbox"]) * page.rotation_matrix, text))
+    try:
+        tsv = _ocr(page, page.rect, positioned=True)
+    except PDFParseError:
+        if not tokens:
+            raise
+        tsv = ""
+    scale = min(3.2, 3600 / max(page.rect.width, page.rect.height, 1))
+    native = [box for box, _ in tokens]
+    for row in tsv.splitlines():
+        cols = row.split("\t", 11)
+        if len(cols) != 12 or cols[0] != "5" or not cols[11].strip():
+            continue
+        x, y, w, h = (int(n) / scale for n in cols[6:10])
+        center = pdf.Point(x + w / 2, y + h / 2)
+        if not any(center in box for box in native):
+            tokens.append((pdf.Rect(x, y, x + w, y + h), cols[11].strip()))
+    lines = []
+    for box, text in sorted(tokens, key=lambda pair: pair[0].y0 + pair[0].y1):
+        middle = (box.y0 + box.y1) / 2
+        if not lines or middle - lines[-1][0] > max(2, min(box.height * .45, 5)):
+            lines.append((middle, []))
+        lines[-1][1].append((box.x0, text))
+    return "\n".join(" ".join(t for _, t in sorted(line)) for _, line in lines) or raw
 
 
 def _broken_text(text):
@@ -134,7 +189,7 @@ def _recover_font_text(page):
 
 
 def _page_text(page) -> str:
-    text = page.get_text("text", sort=True).strip()
+    text = _repair_mixed_fonts(page, page.get_text("text", sort=True).strip())
     if _broken_text(text):
         try:
             text = _recover_font_text(page)
@@ -167,7 +222,8 @@ def _page_text(page) -> str:
     return text
 
 
-def read_pages(data: bytes, max_pages: int = 100, *, reviewed: dict[int, str] | None = None) -> list[str]:
+def read_pages(data: bytes, max_pages: int = 100, *, reviewed: dict[int, str] | None = None,
+               allow_unreadable=()) -> list[str]:
     try:
         with _pdf_lock, pdf.open(stream=data, filetype="pdf") as doc:
             if doc.needs_pass:
@@ -177,8 +233,15 @@ def read_pages(data: bytes, max_pages: int = 100, *, reviewed: dict[int, str] | 
             reviewed = reviewed or {}
             if any(not 1 <= i <= len(doc) for i in reviewed):
                 raise PDFParseError("Номер распознанной страницы вне документа.")
-            pages = [reviewed[i] if i in reviewed else _page_text(page) for i, page in enumerate(doc, 1)]
-            if not any(pages):
+            pages = []
+            for i, page in enumerate(doc, 1):
+                try:
+                    pages.append(reviewed[i] if i in reviewed else _page_text(page))
+                except PDFParseError:
+                    if i not in allow_unreadable:
+                        raise
+                    pages.append("")
+            if not any(pages) and not allow_unreadable:
                 raise PDFParseError("В документе не найден читаемый текст.")
             return pages
     except PDFParseError:
