@@ -39,9 +39,10 @@
     <section class="workspace-grid">
       <div class="main-column">
         <section class="panel intake-panel" id="start">
+          {% set can_transcribe = 'handwriting' in (request.app.routes | map(attribute='name')) %}
           <div class="section-heading">
             <div><div class="step-label">ШАГ 01</div><h2>Начните с документа</h2></div>
-            <span class="quiet-note">PDF, JPG или PNG · до {{ upload_limit }} МБ · до {{ pages_limit }} страниц</span>
+            <span class="quiet-note">PDF{% if can_transcribe %}, JPG или PNG{% endif %} · до {{ upload_limit }} МБ · до {{ pages_limit }} страниц</span>
           </div>
           <div class="switcher" role="group" aria-label="Режим разбора">
             <button type="button" id="singleMode" aria-pressed="true">Один полис</button>
@@ -57,23 +58,27 @@
             </div>
             <p class="micro-hint" id="slotHint"></p>
           </div>
+          {% if can_transcribe %}
           <div class="handwriting-options">
-            <label class="difference-filter"><input type="checkbox" id="handwriting"> Распознать рукописный текст в PDF</label>
+            <label class="difference-filter"><input type="checkbox" id="handwriting" data-url="{{ url_for('handwriting').path }}"> Распознать рукописный текст в PDF</label>
             <div id="handwritingOptions" hidden>
               <label for="ocrPages">Страницы с пометками</label>
               <input id="ocrPages" type="text" maxlength="600" placeholder="Например, 1, 3-5">
               <p>Оставьте поле пустым для всего PDF. Выбранные страницы передаются в GigaChat как изображения. Перед разбором вы сможете исправить текст. Для двух PDF применится один диапазон.</p>
             </div>
           </div>
+          {% else %}
+          <p class="ai-warning">Сервер не поддерживает распознавание рукописного текста. Перезапустите приложение после обновления. Обычный разбор PDF доступен.</p>
+          {% endif %}
           <label class="upload-zone" id="dropZone" for="pdfInput" tabindex="0" role="button">
-            <input id="pdfInput" type="file" accept="application/pdf,.pdf,image/jpeg,image/png" multiple hidden>
+            <input id="pdfInput" type="file" accept="application/pdf,.pdf{% if can_transcribe %},image/jpeg,image/png{% endif %}" multiple hidden>
             <span class="upload-icon">
               <svg class="upload-arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 16.5v2A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-2"/></svg>
               <span class="upload-spinner" aria-hidden="true"></span>
             </span>
             <strong>Перетащите сюда один или два файла</strong>
             <span>или <u>выберите на устройстве</u></span>
-            <small>GigaChat получает текст PDF. Фото JPG и PNG отправляются целиком для распознавания.</small>
+            <small>GigaChat получает текст PDF.{% if can_transcribe %} Фото JPG и PNG отправляются целиком для распознавания.{% endif %}</small>
           </label>
           <div id="uploadError" role="alert" class="ai-warning" hidden></div>
           <div class="loading-line loading-card" id="analysisLoading" role="status" aria-live="polite" hidden>
@@ -187,7 +192,7 @@
         <a href="https://cbr.ru/press/event/?id=14052" target="_blank" rel="noopener">Банк России · ключевой информационный документ <span>↗</span></a>
       </div>
     </section>
-    <footer><span>полис<span class="footer-dot">.</span>понятно</span><span>Учебный прототип · Версия 1.2</span><a href="#start">Наверх ↑</a></footer>
+    <footer><span>полис<span class="footer-dot">.</span>понятно</span><span>Учебный прототип · Версия {{ request.app.version }}</span><a href="#start">Наверх ↑</a></footer>
   </main>
   <dialog id="reviewDialog" aria-labelledby="reviewTitle">
     <form method="dialog" id="reviewForm">
@@ -205,6 +210,6 @@
       </div>
     </form>
   </dialog>
-  <script src="{{ url_for('static', path='/app.js') }}?v=20261214-2" defer></script>
+  <script src="{{ url_for('static', path='/app.js') }}?v=20261214-3" defer></script>
 </body>
 </html>

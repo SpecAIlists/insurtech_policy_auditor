@@ -126,5 +126,11 @@ def test_policy_switching_and_all_scenario_buttons():
         page.click('#reviewForm [value="accept"]')
         expect(page.locator("#resultTitle")).to_have_text("Полис-4.pdf")
         assert b"15000" in uploads[-1] and b"15500" not in uploads[-1]
+        # A tab can outlive a server restart or rollback.
+        page.route("**/api/handwriting", lambda route: route.fulfill(status=404, json={"detail": "Not Found"}))
+        page.set_input_files("#pdfInput", samples / "kasko-demo.pdf")
+        expect(page.locator("#uploadError")).to_contain_text("Перезапустите приложение")
+        expect(page.locator("#pdfInput")).to_be_enabled()
+        assert len(uploads) == 3
         assert not errors
         browser.close()

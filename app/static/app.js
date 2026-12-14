@@ -191,9 +191,21 @@ function showError(message) {
   $('uploadError').scrollIntoView({behavior:'smooth', block:'center'});
 }
 
-$('handwriting').onchange = () => {
-  $('handwritingOptions').hidden = !$('handwriting').checked;
-};
+const handwriting = $('handwriting');
+handwriting?.addEventListener('change', () => {
+  $('handwritingOptions').hidden = !handwriting.checked;
+});
+
+async function requestTranscript(form) {
+  const unavailable = 'На этом сервере нет распознавания. Перезапустите приложение и обновите страницу.';
+  if (!handwriting?.dataset.url) throw new Error(unavailable);
+  try {
+    return await fetchJson(handwriting.dataset.url, {method: 'POST', body: form});
+  } catch (error) {
+    if (error.status === 404) throw new Error(unavailable);
+    throw error;
+  }
+}
 
 function reviewTranscript(file, pages, isPhoto) {
   const dialog = $('reviewDialog');
@@ -253,12 +265,12 @@ async function analyze(inputs) {
         const form = new FormData();
         form.append('file', input);
         const isPhoto = /\.(jpe?g|png)$/i.test(input.name);
-        if (isPhoto || $('handwriting').checked) {
+        if (isPhoto || handwriting?.checked) {
           const label = $('analysisLoadingTitle').textContent;
           $('analysisLoadingTitle').textContent = 'Распознаём текст · ' + input.name;
           $('analysisLoadingText').textContent = 'После распознавания откроется окно проверки.';
           if (!isPhoto) form.append('pages', $('ocrPages').value.trim());
-          const draft = await fetchJson('/api/handwriting', {method:'POST', body:form});
+          const draft = await requestTranscript(form);
           const reviewed = await reviewTranscript(input, draft.pages, isPhoto);
           if (!reviewed) { failed = true; break; }
           form.delete('pages');

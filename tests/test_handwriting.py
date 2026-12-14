@@ -17,6 +17,17 @@ from app.services.pdf_parser import PDFParseError
 api = TestClient(main.app)
 
 
+def test_handwriting_control_requires_a_running_route():
+    page = api.get("/").text
+    assert 'id="handwriting" data-url="/api/handwriting"' in page
+    old_routes = [route for route in main.app.routes if route.name != "handwriting"]
+    with patch.object(main.app.router, "routes", old_routes):
+        page = api.get("/").text
+        assert 'id="handwriting"' not in page
+        assert 'accept="application/pdf,.pdf"' in page
+        assert "Обычный разбор PDF доступен" in page
+
+
 def test_ranges_keep_page_numbers_and_reject_invalid_input():
     assert page_numbers("", 2) == [1, 2]
     assert page_numbers("3, 1-2, 2", 4) == [1, 2, 3]
