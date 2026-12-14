@@ -13,6 +13,7 @@ from app import main
 from app.services.extractor import _claim_vehicle
 from app.services.gigachat import GigaChatClient, GigaChatError
 from app.services.handwriting import page_numbers
+from app.services.note_locations import locate_notes
 from app.services.pdf_parser import PDFParseError, read_pages
 
 api = TestClient(main.app)
@@ -50,14 +51,17 @@ def test_mixed_pdf_only_sends_selected_page_and_uses_corrected_text():
             model.transcribe.assert_not_awaited()
             return {"fields": {}}
         analyze.side_effect = first_pass
-        model.transcribe.return_value = "Сумма 1500"
+        model.transcribe.return_value = "[100,200,600,300] Сумма 1500"
         draft = api.post("/api/handwriting", files=files, data={"pages": "2"})
         analyze.assert_awaited_once_with(["Printed first page", "Original layer"], "sample.pdf")
         assert draft.json()["pages"] == [{"number": 2, "text": "Original layer", "has_base": True,
-                                         "suggestions": "Сумма 1500", "warning": ""}]
+                                         "suggestions": "Сумма 1500", "warning": "",
+                                         "notes": [{"text": "Сумма 1500", "source": None,
+                                                    "box": None, "suggestion": True}]}]
         assert draft.json()["baseline"]["analysis_id"] in main.ANALYSES
         model.transcribe.assert_awaited_once()
         assert model.transcribe.await_args.kwargs["original"] == "Original layer"
+        assert model.transcribe.await_args.kwargs["locate"] is True
         assert model.transcribe.await_args.args[0].startswith(b"\xff\xd8")
         model.complete.assert_not_awaited()
 
@@ -87,6 +91,45 @@ def test_preview_is_local_and_uses_physical_page_number():
         for invalid in [0, 3]:
             assert api.post("/api/handwriting/preview", files=files, data={"page": invalid}).status_code == 422
         model.transcribe.assert_not_awaited()
+
+
+def test_note_locations_use_rotated_pdf_and_strip_coordinates():
+    with pdf.open() as doc:
+        page = doc.new_page(width=400, height=200)
+        page.insert_text((20, 50), "Solaris")
+        page.set_rotation(90)
+        data = doc.tobytes()
+    text, notes = locate_notes(data, 1, b"", "", "[10,20,90,40] Solaris\n[800,700,400,600] invalid")
+    assert text == "Solaris\ninvalid"
+    assert notes[0]["source"] == "pdf"
+    left, top, right, bottom = notes[0]["box"]
+    assert left < .75 < right and top == pytest.approx(.05) and bottom < .2
+    assert not notes[1]["box"]
+
+
+def test_scan_location_prefers_unique_ocr_line_to_inaccurate_model_box():
+    with pdf.open() as doc:
+        doc.new_page(width=400, height=200)
+        data = doc.tobytes()
+    words = [(1, pdf.Rect(10, 100, 40, 120), "15"), (1, pdf.Rect(40, 100, 100, 120), "OOO")]
+    with patch("app.services.note_locations.ocr_words", return_value=words):
+        _, notes = locate_notes(data, 1, b"", "15 OOO", "[10,20,90,40] Франшиза 15 000")
+        assert notes[0]["source"] == "ocr"
+        assert notes[0]["box"] == [.025, .5, .25, .6]
+        assert not notes[1]["suggestion"]
+
+
+def test_ambiguous_locations_and_unverified_vision_estimate():
+    with pdf.open() as doc:
+        page = doc.new_page(width=400, height=200)
+        page.insert_text((20, 50), "Solaris")
+        page.insert_text((20, 120), "Solaris")
+        jpeg = page.get_pixmap().tobytes("jpeg")
+        data = doc.tobytes()
+    _, notes = locate_notes(data, 1, jpeg, "", "Solaris\n[20,160,180,270] Other")
+    assert notes[0]["box"] is None
+    assert notes[1]["source"] == "estimate"
+    assert notes[1]["box"] == [.02, .16, .18, .27]
 
 
 def test_visual_failure_preserves_pdf_text():

@@ -212,6 +212,11 @@ function reviewTranscript(file, {pages, baseline}, isPhoto) {
   const preview = $('reviewPhoto');
   const status = $('previewStatus');
   const editor = $('reviewText');
+  const marker = $('noteHighlight');
+  const viewport = $('reviewOriginal');
+  const canvas = $('reviewCanvas');
+  const noteLinks = new Map();
+  let selectedNote = null;
   const edits = pages.map(page => page.text);
   const added = pages.map(() => new Set());
   const listeners = new AbortController();
@@ -219,6 +224,62 @@ function reviewTranscript(file, {pages, baseline}, isPhoto) {
   let index = 0, zoom = 100, pending, imageUrl;
   $('reviewFile').textContent = file.name;
   dialog.returnValue = '';
+
+  function centerMarker() {
+    if (marker.hidden || preview.hidden) return;
+    const list = $('reviewSuggestions');
+    const active = noteLinks.get(selectedNote);
+    if (active) {
+      const {top, bottom} = active.getBoundingClientRect();
+      const panel = list.getBoundingClientRect();
+      if (bottom > panel.bottom || top < panel.top)
+        list.scrollTop += (top + bottom - panel.top - panel.bottom) / 2;
+    }
+    const area = viewport.getBoundingClientRect();
+    const box = marker.getBoundingClientRect();
+    viewport.scrollBy({
+      left: box.left + box.width / 2 - area.left - viewport.clientWidth / 2,
+      top: box.top + box.height / 2 - area.top - viewport.clientHeight / 2
+    });
+  }
+  const observer = new ResizeObserver(centerMarker);
+  observer.observe(canvas);
+  observer.observe(viewport);
+
+  function highlight(note) {
+    noteLinks.get(selectedNote)?.setAttribute('aria-pressed', 'false');
+    selectedNote = note;
+    noteLinks.get(note)?.setAttribute('aria-pressed', 'true');
+    marker.hidden = !note?.box;
+    const hint = $('positionHint');
+    hint.textContent = '';
+    if (!note) return;
+    if (!note.box) {
+      hint.textContent = 'Место записи определить не удалось. Сверьте её вручную.';
+      return;
+    }
+    const [x, y, right, bottom] = note.box;
+    Object.assign(marker.style, {
+      left: x * 100 + '%', top: y * 100 + '%',
+      width: (right - x) * 100 + '%', height: (bottom - y) * 100 + '%'
+    });
+    hint.textContent = note.source === 'estimate' ? 'Примерная область по оценке GigaChat. Проверьте запись.'
+      : note.source === 'ocr' ? 'Строка найдена при распознавании скана.' : 'Фрагмент из текста PDF.';
+    centerMarker();
+  }
+
+  function noteButton(note) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'note-link' + (note.box ? '' : ' unlocated');
+    button.textContent = note.text;
+    button.setAttribute('aria-label', note.text);
+    button.title = note.box ? 'Показать на оригинале' : 'Место не определено';
+    button.setAttribute('aria-pressed', 'false');
+    button.onclick = () => highlight(selectedNote === note ? null : note);
+    noteLinks.set(note, button);
+    return button;
+  }
 
   function releaseImage() {
     pending?.abort();
@@ -251,7 +312,8 @@ function reviewTranscript(file, {pages, baseline}, isPhoto) {
       if (request.signal.aborted) return;
       status.textContent = '';
       preview.hidden = false;
-      $('reviewOriginal').scrollTo(0, 0);
+      viewport.scrollTo(0, 0);
+      centerMarker();
     } catch {
       if (!request.signal.aborted) status.textContent = 'Не удалось открыть оригинал. Сверьте текст с исходным файлом.';
     }
@@ -259,7 +321,7 @@ function reviewTranscript(file, {pages, baseline}, isPhoto) {
 
   function setZoom(value) {
     zoom = value;
-    preview.style.width = value + '%';
+    canvas.style.width = value + '%';
     $('zoomFit').textContent = value + '%';
     $('zoomOut').disabled = value <= 50;
     $('zoomIn').disabled = value >= 300;
@@ -277,6 +339,8 @@ function reviewTranscript(file, {pages, baseline}, isPhoto) {
   }
 
   function showPage(i) {
+    highlight(null);
+    noteLinks.clear();
     index = i;
     const page = pages[i];
     $('reviewNumber').textContent = 'Страница ' + page.number + (pages.length > 1 ? ' · ' + (i + 1) + ' из ' + pages.length : '');
@@ -286,15 +350,27 @@ function reviewTranscript(file, {pages, baseline}, isPhoto) {
     editor.value = edits[i];
     editor.scrollTop = 0;
     save();
-    const lines = [...new Set((page.suggestions || '').split('\n').map(s => s.trim()).filter(Boolean))];
+    const notes = page.notes || (page.suggestions || '').split('\n').map(text => text.trim())
+      .filter(Boolean).map(text => ({text, suggestion: true}));
+    const lines = notes.filter(note => note.suggestion);
+    const existing = notes.filter(note => !note.suggestion);
     $('reviewWarning').textContent = page.warning || (!page.has_base
       ? 'Текст распознан по изображению. Сверьте его с оригиналом.'
       : lines.length ? '' : 'GigaChat не нашёл дополнительных пометок.');
-    $('reviewSuggestions').hidden = !lines.length;
-    $('suggestionLines').replaceChildren(...lines.map(line => {
+    $('reviewSuggestions').hidden = !notes.length;
+    $('notesHeading').textContent = lines.length ? 'Возможные пометки · GigaChat' : 'Записи в тексте';
+    $('notesHelp').textContent = 'Нажмите на запись, чтобы найти её на оригинале.'
+      + (lines.length ? ' Добавляйте только проверенные строки.' : '');
+    $('originalLines').replaceChildren();
+    if (lines.length && existing.length) {
+      const heading = document.createElement('h3');
+      heading.textContent = 'Уже в тексте';
+      $('originalLines').append(heading);
+    }
+    $('originalLines').append(...existing.map(noteButton));
+    $('suggestionLines').replaceChildren(...lines.map(note => {
+      const line = note.text;
       const row = document.createElement('div');
-      const text = document.createElement('span');
-      text.textContent = line;
       const button = document.createElement('button');
       button.type = 'button';
       button.disabled = added[i].has(line);
@@ -314,10 +390,10 @@ function reviewTranscript(file, {pages, baseline}, isPhoto) {
         editor.scrollTop = editor.scrollHeight;
         save();
       };
-      row.append(text, button);
+      row.append(noteButton(note), button);
       return row;
     }));
-    $('suggestionLines').scrollTop = 0;
+    $('reviewSuggestions').scrollTop = 0;
     loadOriginal(page.number);
   }
 
@@ -327,6 +403,19 @@ function reviewTranscript(file, {pages, baseline}, isPhoto) {
   on('zoomOut', 'click', () => setZoom(zoom - 25));
   on('zoomFit', 'click', () => setZoom(100));
   on('reviewText', 'input', save);
+  on('reviewText', 'click', () => {
+    const pos = editor.selectionStart;
+    const matches = [];
+    for (const note of noteLinks.keys()) {
+      if (note.suggestion && !added[index].has(note.text)) continue;
+      const offset = editor.value.lastIndexOf(note.text, pos);
+      if (offset >= 0 && pos <= offset + note.text.length) matches.push(note);
+    }
+    // For repeated identical entries only the individual list buttons are unambiguous.
+    matches.sort((a, b) => b.text.length - a.text.length);
+    highlight(matches[0]?.text !== matches[1]?.text ? matches[0] : null);
+  });
+  on('reviewPhoto', 'click', () => highlight(null));
   on('resetText', 'click', () => {
     edits[index] = pages[index].text;
     added[index].clear();
@@ -348,7 +437,11 @@ function reviewTranscript(file, {pages, baseline}, isPhoto) {
         if (!page.has_base || edits[i] !== page.text) transcript[page.number] = edits[i];
       });
       listeners.abort();
+      observer.disconnect();
+      highlight(null);
+      noteLinks.clear();
       releaseImage();
+      $('originalLines').replaceChildren();
       $('suggestionLines').replaceChildren();
       editor.value = '';
       $('reviewFile').textContent = $('reviewHint').textContent = $('reviewWarning').textContent = '';

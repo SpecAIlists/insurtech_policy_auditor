@@ -49,7 +49,7 @@ async def app_lifespan(application: FastAPI):
 
 app = FastAPI(
     title=settings.app_name,
-    version="1.3.0",
+    version="1.4.0",
     description="Учебный сервис для разбора страховых полисов",
     lifespan=app_lifespan,
 )

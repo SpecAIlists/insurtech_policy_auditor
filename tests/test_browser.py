@@ -27,7 +27,12 @@ def test_policy_switching_and_all_scenario_buttons():
             return route.fulfill(json={"gigachat_available": True})
         if path == "/api/handwriting":
             return route.fulfill(json={"pages": [
-                {"number": 1, "text": "Лимит 15500", "has_base": True, "suggestions": "ВАЗ 2106\nПометка"},
+                {"number": 1, "text": "Лимит 15500", "has_base": True, "suggestions": "ВАЗ 2106\nПометка",
+                 "notes": [{"text": "ВАЗ 2106", "suggestion": True, "box": None},
+                           {"text": "Пометка", "suggestion": True, "source": "estimate",
+                            "box": [.65, .86, .9, .92]},
+                           {"text": "Лимит 15500", "suggestion": False, "source": "pdf",
+                            "box": [.1, .2, .5, .25]}]},
                 {"number": 3, "text": "Hyundai Solaris", "has_base": True}],
                 "baseline": {"analysis_id": "pdf", "file_name": "Исходный.pdf",
                              "fields": {"insured": {"value": "Hyundai Solaris"}}, "presets": []}})
@@ -126,7 +131,21 @@ def test_policy_switching_and_all_scenario_buttons():
         page.set_input_files("#pdfInput", samples / "kasko-demo.pdf")
         expect(page.locator("#reviewDialog")).to_be_visible()
         expect(page.locator("#reviewPhoto")).to_be_visible()
+        marker = page.locator("#noteHighlight")
+        page.get_by_role("button", name="Лимит 15500", exact=True).click()
+        expect(marker).to_be_visible()
+        page.click("#reviewPhoto")
+        expect(marker).to_be_hidden()
+        page.locator("#reviewText").click(position={"x": 30, "y": 25})
+        expect(marker).to_be_visible()
+        page.locator("#suggestionLines .note-link").first.click()
+        expect(marker).to_be_hidden()
+        expect(page.locator("#positionHint")).to_contain_text("не удалось")
+        page.locator("#suggestionLines .note-link").last.click()
+        expect(page.locator("#positionHint")).to_contain_text("Примерная область")
+        expect(page.locator("#reviewText")).to_have_value("Лимит 15500")
         page.set_viewport_size({"width": 375, "height": 790})
+        expect(marker).to_be_in_viewport()
         expect(page.locator("#reviewText")).to_be_in_viewport()
         expect(page.locator("#reviewForm [value=accept]")).to_be_in_viewport()
         assert page.locator("#reviewDialog").evaluate("el => el.scrollWidth <= el.clientWidth")
@@ -134,9 +153,15 @@ def test_policy_switching_and_all_scenario_buttons():
         assert page.locator("#reviewText").bounding_box()["x"] > page.locator("#reviewPhoto").bounding_box()["x"]
         page.click("#zoomIn")
         expect(page.locator("#zoomFit")).to_have_text("125%")
+        expect(marker).to_be_in_viewport()
+        image_rect = page.locator("#reviewPhoto").bounding_box()
+        mark = marker.bounding_box()
+        assert mark["x"] == pytest.approx(image_rect["x"] + .65 * image_rect["width"], abs=1)
+        assert mark["y"] == pytest.approx(image_rect["y"] + .86 * image_rect["height"], abs=1)
         page.locator("#suggestionLines button").last.click()
         expect(page.locator("#reviewText")).to_have_value("Лимит 15500\nПометка")
         page.click("#nextPage")
+        expect(marker).to_be_hidden()
         expect(page.locator("#reviewNumber")).to_contain_text("Страница 3")
         expect(page.locator("#reviewText")).to_have_value("Hyundai Solaris")
         page.click("#prevPage")

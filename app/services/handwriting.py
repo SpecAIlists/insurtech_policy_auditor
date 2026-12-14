@@ -11,6 +11,7 @@ from PIL import Image, ImageOps
 from starlette.concurrency import run_in_threadpool
 
 from app.services.gigachat import GigaChatError
+from app.services.note_locations import locate_notes
 from app.services.pdf_parser import PDFParseError, _pdf_lock, read_pages
 
 MAX_SIDE = 2200
@@ -107,18 +108,16 @@ async def transcribe_pages(client, data: bytes, numbers, pages, limit: int):
             jpeg = await run_in_threadpool(photo, data)
         warning = ""
         try:
-            text = await client.transcribe(jpeg, original=original)
+            text = await client.transcribe(jpeg, original=original, locate=bool(pages))
         except (GigaChatError, httpx.RequestError) as exc:
             detail = str(exc) if isinstance(exc, GigaChatError) else "Нет связи с GigaChat."
             if not original:
                 raise GigaChatError(f"Страница {number}. {detail}") from exc
             text = ""
             warning = f"Рукописные пометки не распознаны. {detail} Основной текст сохранён."
-        if original:
-            clean = " ".join(original.casefold().split())
-            text = "\n".join(line for line in text.splitlines()
-                             if " ".join(line.casefold().split()) not in clean
-                             and line.strip().lower() not in {"[нет пометок]", "[нет текста]"})
+        notes = []
+        if pages:
+            text, notes = await run_in_threadpool(locate_notes, data, number, jpeg, original, text)
         result.append({"number": number, "text": original or text, "has_base": bool(original),
-                       "suggestions": text if original else "", "warning": warning})
+                       "suggestions": text if original else "", "notes": notes, "warning": warning})
     return result

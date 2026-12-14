@@ -56,10 +56,8 @@ def _ocr(page, rect, *, required=True, positioned=False) -> str:
     return result
 
 
-def _repair_mixed_fonts(page, raw):
-    """Keep legible PDF spans, using positional OCR for corrupt font runs only."""
-    if len(raw) < 150 or sum(raw.count(c) for c in '!"#$%&') < len(raw) * .15:
-        return raw
+def page_spans(page):
+    """Return decoded text spans in the rotated coordinate system used for previews."""
     spans = [s for block in page.get_text("dict", flags=0)["blocks"]
              for line in block.get("lines", []) for s in line["spans"]]
     fonts = {}
@@ -72,8 +70,6 @@ def _repair_mixed_fonts(page, raw):
             broken.add(name)
         elif len(re.findall(r"[À-ÿ]{4,}", text)) >= 3 and not re.search("[а-яА-Я]", text):
             legacy.add(name)
-    if not broken:
-        return raw
     tokens = []
     for span in spans:
         text = span["text"].strip()
@@ -84,23 +80,38 @@ def _repair_mixed_fonts(page, raw):
                 text = text.encode("cp1252").decode("cp1251")
             except UnicodeError:
                 pass
-        tokens.append((pdf.Rect(span["bbox"]) * page.rotation_matrix, text))
-    try:
-        tsv = _ocr(page, page.rect, positioned=True)
-    except PDFParseError:
-        if not tokens:
-            raise
-        tsv = ""
+        tokens.append((pdf.Rect(span["bbox"]) * page.rotation_matrix, text, span["font"]))
+    return tokens, broken
+
+
+def ocr_words(page):
+    tsv = _ocr(page, page.rect, positioned=True)
     scale = min(3.2, 3600 / max(page.rect.width, page.rect.height, 1))
-    native = [box for box, _ in tokens]
     for row in tsv.splitlines():
         cols = row.split("\t", 11)
         if len(cols) != 12 or cols[0] != "5" or not cols[11].strip():
             continue
         x, y, w, h = (int(n) / scale for n in cols[6:10])
-        center = pdf.Point(x + w / 2, y + h / 2)
-        if not any(center in box for box in native):
-            tokens.append((pdf.Rect(x, y, x + w, y + h), cols[11].strip()))
+        yield tuple(cols[2:5]), pdf.Rect(x, y, x + w, y + h), cols[11].strip()
+
+
+def _repair_mixed_fonts(page, raw):
+    """Keep legible PDF spans, using positional OCR for corrupt font runs only."""
+    if len(raw) < 150 or sum(raw.count(c) for c in '!"#$%&') < len(raw) * .15:
+        return raw
+    spans, broken = page_spans(page)
+    if not broken:
+        return raw
+    tokens = [(box, text) for box, text, _ in spans]
+    native = [box for box, _ in tokens]
+    try:
+        for _, box, text in ocr_words(page):
+            center = (box.tl + box.br) / 2
+            if not any(center in rect for rect in native):
+                tokens.append((box, text))
+    except PDFParseError:
+        if not tokens:
+            raise
     lines = []
     for box, text in sorted(tokens, key=lambda pair: pair[0].y0 + pair[0].y1):
         middle = (box.y0 + box.y1) / 2

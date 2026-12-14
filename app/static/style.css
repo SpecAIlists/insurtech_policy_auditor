@@ -257,12 +257,22 @@ footer > span:first-child { font-size: 16px; }
 #reviewOriginal, #reviewText { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
 #reviewOriginal { background: var(--mint-2); }
 #previewStatus:not(:empty) { padding: 15px; }
-#reviewPhoto { display: block; margin: 0 auto; max-width: none; background: white; }
+#reviewCanvas { position: relative; margin: 0 auto; }
+#reviewPhoto { display: block; width: 100%; max-width: none; background: white; }
+#noteHighlight { position: absolute; pointer-events: none; background: #ffce2045; outline: 2px solid #d47900; outline-offset: 2px; border-radius: 2px; box-shadow: 0 0 0 4px #fff3bc99; }
+#positionHint:not(:empty) { font-size: 13px; color: var(--green-dark); padding-top: 6px; }
 #reviewText { resize: none; font-size: 16px; font-weight: 400; line-height: 1.55; padding: 14px; }
 #reviewWarning:not(:empty), #reviewSuggestions { color: var(--muted); margin-top: 10px; font-size: 14px; }
 #reviewSuggestions { padding: 10px 12px; background: var(--mint-2); border-radius: 10px; overflow: auto; max-height: 40%; }
 #reviewSuggestions strong { color: var(--ink); }
 #suggestionLines > div { margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--line); color: var(--ink); overflow-wrap: anywhere; }
+#originalLines:not(:empty) { margin-top: 8px; border-top: 1px solid var(--line); }
+#originalLines h3 { margin: 10px 0 4px; font-size: 14px; }
+#reviewForm button.note-link { display: flex; align-items: center; gap: 8px; text-align: left; width: 100%; font-weight: 500; border-color: transparent; padding: 6px 5px; overflow-wrap: anywhere; }
+#reviewForm button.note-link::before { content: '⌖'; font: 20px/1 sans-serif; color: var(--green); }
+#reviewForm button.note-link[aria-pressed=true] { border-color: #e6b249; background: #fff3cd; color: #553612; }
+#reviewForm button.note-link[aria-pressed=true]::before { color: #945900; }
+#reviewForm button.note-link.unlocated::before { content: '?'; font-size: 15px; }
 .review-actions { padding-top: 14px; }
 #reviewHint { flex: 1; }
 @media (max-width: 780px) {
