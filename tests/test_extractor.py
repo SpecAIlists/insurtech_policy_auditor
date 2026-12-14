@@ -51,6 +51,13 @@ class EvidenceTests(unittest.TestCase):
         fields = self.extract(["ответ без JSON", '{"items":[]}'])
         self.assertFalse(any(fields.values()))
 
+    def test_document_heading_cannot_be_a_field_key(self):
+        wrong = {"key": "Лимит на стекло", "rows": [1], "value": "Лимит на стекло"}
+        valid = {"key": "insurance_sum", "rows": [1, 2], "value": "400 у.е."}
+        fields = self.extract([json.dumps({"items": [item]}) for item in (wrong, valid)])
+        self.assertNotIn(wrong["key"], fields)
+        self.assertEqual(fields["insurance_sum"]["value"], "400 у.е.")
+
     def test_multiple_sublimits_retained(self):
         items = [{"key": "insurance_sum", "value": v, "quote": v} for v in ("Стекло до 100.", "Корпус до 500.")]
         client = AsyncMock()

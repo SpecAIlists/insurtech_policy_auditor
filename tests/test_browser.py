@@ -154,8 +154,11 @@ def test_policy_switching_and_all_scenario_buttons():
         page.click("#zoomIn")
         expect(page.locator("#zoomFit")).to_have_text("125%")
         expect(marker).to_be_in_viewport()
-        image_rect = page.locator("#reviewPhoto").bounding_box()
-        mark = marker.bounding_box()
+        # Measure in a single frame while the scroll container recenters after zoom.
+        image_rect, mark = marker.evaluate("""el => [
+            document.getElementById('reviewPhoto').getBoundingClientRect().toJSON(),
+            el.getBoundingClientRect().toJSON()
+        ]""")
         assert mark["x"] == pytest.approx(image_rect["x"] + .65 * image_rect["width"], abs=1)
         assert mark["y"] == pytest.approx(image_rect["y"] + .86 * image_rect["height"], abs=1)
         page.locator("#suggestionLines button").last.click()

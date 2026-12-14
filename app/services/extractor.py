@@ -162,7 +162,10 @@ async def _read_window(client, window, labels, instruction):
                 return verified
         except (ValueError, TypeError, KeyError):
             pass
-        prompt = (instruction + "\nПроверь формат JSON и номера строк. Поля без данных пропусти."
+        prompt = (instruction + "\nПроверь формат JSON и номера строк. Поля без данных пропусти. "
+                  "В key разрешены только эти ключи: " + ", ".join(labels) + ". "
+                  "Не используй заголовки документа как ключи. Если подходящих полей нет, "
+                  'верни строго {"items":[]}.'
                   + "\nТЕКСТ ПОЛИСА:\n" + layout)
     if verified:
         return verified
