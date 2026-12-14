@@ -7,17 +7,18 @@ import httpx
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 from starlette.requests import Request
 
 from app.config import BASE_DIR, get_settings
+from app.services.comparison import recommend
 from app.services.evaluation import run_metrics
 from app.services.gigachat import GigaChatClient, GigaChatError
 from app.services.pdf_parser import PDFParseError, read_pages
@@ -47,7 +48,7 @@ async def app_lifespan(application: FastAPI):
 
 app = FastAPI(
     title=settings.app_name,
-    version="1.0.0",
+    version="1.1.0",
     description="Учебный сервис для разбора страховых полисов",
     lifespan=app_lifespan,
 )
@@ -56,7 +57,11 @@ app.mount('/static', StaticFiles(directory=BASE_DIR / 'app' / 'static'), name='s
 
 class SimulateRequest(BaseModel):
     analysis_id: str
-    event: str = Field(min_length=5, max_length=1500)
+    event: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=1500)]
+
+
+class CompareRequest(BaseModel):
+    analysis_ids: tuple[str, str]
 
 
 class AskRequest(BaseModel):
@@ -109,6 +114,7 @@ async def index(request: Request):
         "app_name": settings.app_name,
         "upload_limit": settings.upload_max_mb, "pages_limit": settings.max_pdf_pages,
         "samples": [{"id": key, **value} for key, value in SAMPLE_META.items()],
+        "presets": default_scenario_items(),
     })
 
 
@@ -197,19 +203,30 @@ async def analyze_upload(file: UploadFile = File(...)):
     return await _run_analysis(data, file.filename)
 
 
-@app.post('/api/simulate')
-async def simulate(payload: SimulateRequest):
-    analysis = ANALYSES.get(payload.analysis_id)
+def _get_analysis(analysis_id: str):
+    analysis = ANALYSES.get(analysis_id)
     if not analysis:
         raise HTTPException(status_code=404, detail='Анализ не найден. Загрузите полис ещё раз.')
-    return await workflow.answer(analysis['pages'], payload.event, simulation=True)
+    return analysis
+
+
+@app.post('/api/compare')
+async def compare(payload: CompareRequest):
+    left, right = map(_get_analysis, payload.analysis_ids)
+    if left['pages'] == right['pages']:
+        raise HTTPException(status_code=422, detail='Текст полисов совпадает. Выберите другой документ.')
+    return await recommend(left, right, workflow.gigachat)
+
+
+@app.post('/api/simulate')
+async def simulate(payload: SimulateRequest):
+    analysis = _get_analysis(payload.analysis_id)
+    return await workflow.answer(analysis['pages'], payload.event, simulation=True, fields=analysis['fields'])
 
 
 @app.post('/api/ask')
 async def ask(payload: AskRequest):
-    analysis = ANALYSES.get(payload.analysis_id)
-    if not analysis:
-        raise HTTPException(status_code=404, detail='Анализ не найден. Загрузите полис ещё раз.')
+    analysis = _get_analysis(payload.analysis_id)
     return await workflow.answer(analysis['pages'], payload.question)
 
 

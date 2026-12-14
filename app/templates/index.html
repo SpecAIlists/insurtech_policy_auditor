@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <title>{{ app_name }}</title>
-  <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}?v=20261204-2">
+  <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}?v=20261214-1">
 </head>
 <body>
   <header class="topbar">
@@ -26,7 +26,7 @@
       <div class="hero-copy">
         <div class="eyebrow"><span class="eyebrow-line"></span> ЦИФРОВОЙ АУДИТОР СТРАХОВЫХ ДОГОВОРОВ</div>
         <h1>Поймите свой полис.<br><em>До того, как он понадобится.</em></h1>
-        <p>Загрузите PDF или выберите учебный пример. Сервис выделит покрытие, лимиты, франшизу и исключения, покажет недостающие условия и смоделирует страховые события.</p>
+        <p>Разберите один полис или сравните два. Проверьте стоимость, покрытие и исключения, а затем узнайте, как каждый договор описывает ваш случай.</p>
       </div>
       <div class="hero-art" aria-hidden="true">
         <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
@@ -43,16 +43,31 @@
             <div><div class="step-label">ШАГ 01</div><h2>Начните с документа</h2></div>
             <span class="quiet-note">PDF · до {{ upload_limit }} МБ · до {{ pages_limit }} страниц</span>
           </div>
-          <label class="upload-zone" id="dropZone" for="pdfInput">
-            <input id="pdfInput" type="file" accept="application/pdf,.pdf" hidden>
+          <div class="switcher" role="group" aria-label="Режим разбора">
+            <button type="button" id="singleMode" aria-pressed="true">Один полис</button>
+            <button type="button" id="compareMode" aria-pressed="false">Сравнить два полиса</button>
+          </div>
+          <div id="pairPicker" hidden>
+            <div class="two-columns" id="slots">
+              {% for side in ['A', 'B'] %}
+              <button type="button" class="policy-slot" aria-pressed="false">
+                <b>Полис {{ side }}</b><span>Выберите PDF или пример</span>
+              </button>
+              {% endfor %}
+            </div>
+            <p class="micro-hint" id="slotHint"></p>
+          </div>
+          <label class="upload-zone" id="dropZone" for="pdfInput" tabindex="0" role="button">
+            <input id="pdfInput" type="file" accept="application/pdf,.pdf" multiple hidden>
             <span class="upload-icon">
               <svg class="upload-arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 16.5v2A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-2"/></svg>
               <span class="upload-spinner" aria-hidden="true"></span>
             </span>
-            <strong>Перетащите PDF сюда</strong>
-            <span>или <u>выберите файл на устройстве</u></span>
-            <small id="selectedFile">Текст PDF передаётся в GigaChat для разбора. Для сканов используется OCR.</small>
+            <strong>Перетащите один или два PDF сюда</strong>
+            <span>или <u>выберите на устройстве</u></span>
+            <small>Текст PDF передаётся в GigaChat для разбора. Для сканов используется OCR.</small>
           </label>
+          <div id="uploadError" role="alert" class="ai-warning" hidden></div>
           <div class="loading-line loading-card" id="analysisLoading" role="status" aria-live="polite" hidden>
             <span class="spinner" aria-hidden="true"></span>
             <div class="loading-copy">
@@ -77,6 +92,27 @@
         </section>
 
         <section class="results" id="results" hidden aria-live="polite">
+          <nav class="result-tools" aria-label="Действия с полисом">
+            <div class="switcher" id="views" hidden>
+              <button type="button" data-view="both">Сравнение</button>
+              <button type="button" data-view="0">Полис A</button>
+              <button type="button" data-view="1">Полис B</button>
+            </div>
+            <button type="button" id="addPolicy" class="secondary-button">+ Сравнить с другим полисом</button>
+            <a href="#simulation">Что если… ↓</a>
+          </nav>
+          <section class="panel comparison-panel" id="comparison" hidden>
+            <div class="section-heading compact"><div><div class="step-label">СРАВНЕНИЕ</div><h2>Чем отличаются полисы</h2></div></div>
+            <div id="pairNames" class="two-columns"></div>
+            <section class="recommendations">
+              <h3>Рекомендации GigaChat</h3>
+              <div id="recommendationText" role="status"></div>
+              <button class="secondary-button" id="retryRecommendation" hidden>Повторить запрос</button>
+            </section>
+            <label class="difference-filter"><input type="checkbox" id="onlyDifferences"> Только различия в значениях</label>
+            <div id="comparisonRows"></div>
+          </section>
+          <div id="singleReport" class="results">
           <div class="results-head">
             <div><div class="step-label">РЕЗУЛЬТАТ АНАЛИЗА</div><h2 id="resultTitle">Полис разобран</h2><p id="resultMeta"></p></div>
             <span class="ai-badge" id="aiBadge">Результат анализа</span>
@@ -100,16 +136,21 @@
             <div class="audit-footnote" id="auditNote"></div>
           </section>
 
+          </div>
           <section class="panel simulation-panel" id="simulation">
-            <div class="section-heading compact"><div><div class="step-label">ШАГ 02</div><h3>Симуляция «Что если…»</h3></div><span class="quiet-note">Сценарии от GigaChat + свой</span></div>
-            <p class="section-intro">Выберите событие, предложенное моделью для этого полиса, или опишите своё и проверьте, какие формулировки договора могут иметь значение. Результат не является решением о выплате.</p>
+            <div class="section-heading compact"><div><div class="step-label">ШАГ 02</div><h3>Симуляция «Что если…»</h3></div><span class="quiet-note" id="simulationScope"></span></div>
+            <p class="section-intro">Выберите готовое событие или опишите своё. Результат проверки не является решением о выплате.</p>
             <div class="scenario-chips" id="scenarioChips"></div>
-            <textarea id="customEvent" class="custom-event" rows="2" placeholder="Или опишите свой сценарий, например: повреждение застрахованного имущества при перевозке…"></textarea>
-            <div class="action-row"><button class="primary-button" id="runSimulation">Проверить сценарий <span>→</span></button><span class="micro-hint">Сначала проверяются покрытие и исключения</span></div>
+            <label for="customEvent" class="event-label">Свой сценарий</label>
+            <textarea id="customEvent" class="custom-event" rows="2" maxlength="1500" placeholder="Например, угон автомобиля с платной стоянки"></textarea>
+            <div class="action-row">
+              <span class="micro-hint" id="selectedEvent" aria-live="polite"></span>
+              <button class="primary-button" id="runSimulation">Проверить сценарий <span>→</span></button>
+            </div>
             <div id="simulationResult" class="simulation-result" hidden></div>
           </section>
 
-          <section class="panel qa-panel">
+          <section class="panel qa-panel" id="qa">
             <div class="section-heading compact"><div><div class="step-label">ВОПРОСЫ К ДОГОВОРУ</div><h3>Спросите о своём полисе</h3></div><span class="quiet-note">Ответы по тексту полиса</span></div>
             <form id="askForm" class="ask-form"><input id="questionInput" type="text" maxlength="1200" placeholder="Например: покроет ли полис повреждение от града?" required><button type="submit" class="icon-button" aria-label="Отправить вопрос">→</button></form>
             <div id="answerResult" class="answer-result" hidden></div>
@@ -138,8 +179,9 @@
         <a href="https://cbr.ru/press/event/?id=14052" target="_blank" rel="noopener">Банк России · ключевой информационный документ <span>↗</span></a>
       </div>
     </section>
-    <footer><span>полис<span class="footer-dot">.</span>понятно</span><span>Учебный прототип · Версия 1.0 · 02.12.2026</span><a href="#start">Наверх ↑</a></footer>
+    <footer><span>полис<span class="footer-dot">.</span>понятно</span><span>Учебный прототип · Версия 1.1</span><a href="#start">Наверх ↑</a></footer>
   </main>
-  <script src="{{ url_for('static', path='/app.js') }}?v=20261204-2" defer></script>
+  <script id="presetData" type="application/json">{{ presets | tojson }}</script>
+  <script src="{{ url_for('static', path='/app.js') }}?v=20261214-1" defer></script>
 </body>
 </html>

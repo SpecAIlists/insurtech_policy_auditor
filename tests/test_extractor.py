@@ -8,6 +8,29 @@ from app.services.gigachat import GigaChatError
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_numeric_amount_below_header_is_verified(self):
+        client = AsyncMock()
+        client.complete.return_value = json.dumps({"items": [
+            {"key": "premium", "rows": [1], "value": "7 300 руб."},
+            {"key": "insurance_sum", "rows": [1], "value": "185 000 руб."},
+        ]})
+        page = "Взнос           Лимит\n7 300 руб.      185 000 руб."
+        fields = asyncio.run(extract_policy_fields([page], client))
+        self.assertEqual(fields["premium"]["value"], "7 300 руб.")
+        self.assertIn("185 000 руб.", fields["insurance_sum"]["evidence"])
+        with self.assertRaises(GigaChatError):
+            asyncio.run(extract_policy_fields(["Взнос\nДругие условия"], client))
+
+    def test_repeated_row_range_cannot_skip_a_qualification(self):
+        client = AsyncMock()
+        client.complete.return_value = json.dumps({"items": [
+            {"key": "insured", "rows": [1, 3], "value": "Экран"},
+        ]})
+        fields = asyncio.run(extract_policy_fields(["Экран 1\nЭкран 2\nЭкран 3"], client))
+        self.assertIn("Экран 2", fields["insured"]["evidence"])
+        with self.assertRaises(GigaChatError):
+            asyncio.run(extract_policy_fields(["Экран 1\nИсключение\nЭкран 3"], client))
+
     def extract(self, replies):
         client = AsyncMock()
         client.complete.side_effect = replies

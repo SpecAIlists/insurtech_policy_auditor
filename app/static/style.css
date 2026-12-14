@@ -94,7 +94,7 @@ h1 { font-size: 48px; line-height: 1.18; margin: 19px 0 18px; }
 .section-heading { align-items: flex-start; flex-direction: column; gap: 8px; margin-bottom: 22px; }
 .section-heading h2 { font-size: 30px; }
 .quiet-note { max-width: none; text-align: left; font-size: 14px; }
-.upload-zone { min-height: 190px; border-radius: 16px; gap: 5px; }
+.upload-zone { min-height: 190px; height: auto; padding: 22px 14px; text-align: center; border-radius: 16px; gap: 5px; }
 .upload-icon { width: 48px; height: 48px; }
 .upload-icon svg { width: 26px; height: 26px; }
 .upload-zone strong { font-size: 19px; }
@@ -180,6 +180,59 @@ h1 { font-size: 48px; line-height: 1.18; margin: 19px 0 18px; }
 .source-links a { font-size: 15px; padding-bottom: 12px; }
 footer { padding-bottom: 28px; gap: 14px; font-size: 13px; }
 footer > span:first-child { font-size: 16px; }
+
+/* Policy picker and paired reports. */
+.switcher, .result-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.switcher { width: fit-content; padding: 5px; background: #eaf2ee; border-radius: 13px; }
+.intake-panel .switcher { margin-bottom: 20px; }
+.switcher button, .secondary-button, .policy-slot {
+  border: 1px solid transparent; border-radius: 9px; background: transparent;
+  cursor: pointer; color: var(--green-dark); padding: 10px 16px; font-size: 15px; font-weight: 600;
+}
+.switcher button[aria-pressed=true] { background: white; box-shadow: 0 2px 6px #18342b18; }
+.secondary-button, .policy-slot { background: white; border-color: #b6d2c4; }
+.secondary-button:hover, .policy-slot:hover { background: var(--mint-2); }
+.policy-slot { text-align: left; min-width: 0; }
+.policy-slot span { display: block; font-size: 14px; font-weight: 400; overflow-wrap: anywhere; }
+.policy-slot[aria-pressed=true] { background: #edf8f2; border-color: var(--green); box-shadow: inset 3px 0 var(--green); }
+#slotHint { margin: 10px 0 18px; }
+.result-tools { justify-content: space-between; gap: 12px; }
+.result-tools a { font-weight: 600; color: var(--green); font-size: 16px; }
+.results, .results-head, .simulation-result, .scenario-chip, .comparison-panel { overflow-wrap: anywhere; }
+.comparison-panel { padding: 28px 32px; }
+.two-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+#pairNames { font-size: 16px; color: var(--green-dark); }
+.recommendations { background: #eff7f3; padding: 20px; margin: 22px 0; border-radius: 14px; font-size: 16px; }
+.recommendations h3 { margin: 0 0 12px; font-size: 20px; }
+.recommendations p { margin: 8px 0; }
+.advice { margin: 16px 0; }
+.advice > div { background: white; border-radius: 10px; padding: 15px; }
+#retryRecommendation { margin-top: 12px; }
+.difference-filter { display: inline-flex; gap: 8px; align-items: center; font-size: 15px; cursor: pointer; }
+.difference-filter input { accent-color: var(--green); width: 18px; height: 18px; }
+.compare-row { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
+.compare-row h4, .simulation-panel h4, .event-label { display: block; font-size: 16px; font-weight: 700; margin: 8px 0; color: var(--ink); }
+.policy-cell { display: grid; align-content: start; grid-template-columns: 26px minmax(0, 1fr); gap: 0 10px; }
+.policy-cell > b { background: var(--mint); color: var(--green-dark); text-align: center; border-radius: 7px; height: 26px; font-size: 15px; }
+.policy-cell .field-value { margin: 0; }
+.policy-cell details { grid-column: 2; }
+.field-evidence p, .field-value { white-space: pre-line; }
+.simulation-result { white-space: normal; }
+.simulation-result > b { display: block; margin-bottom: 12px; color: var(--green-dark); }
+.simulation-result section { border-top: 1px solid var(--line); padding-top: 8px; }
+@media (min-width: 761px) {
+  .scenario-chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .scenario-chips h4 { grid-column: 1 / -1; }
+}
+@media (max-width: 760px) {
+  .comparison-panel { padding: 18px; }
+  .two-columns:not(#slots) { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .recommendations, .advice > div { padding: 13px; }
+  .switcher button, .policy-slot { padding: 9px; font-size: 14px; }
+  .switcher { width: 100%; }
+  .switcher button { flex: 1; }
+  .simulation-panel .quiet-note { text-align: left; overflow-wrap: anywhere; }
+}
 
 /* Startup and interaction motion. */
 @keyframes page-enter { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: translateY(0); } }

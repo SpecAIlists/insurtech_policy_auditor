@@ -100,6 +100,16 @@ class GigaChatClient:
         max_tokens: int = 1300,
         timeout_seconds: float | None = None,
     ) -> str:
+        # A transient network failure should not discard a whole analysis.
+        # Explicit timeouts (the startup probe) must still be respected.
+        try:
+            return await self._complete_once(prompt, temperature, max_tokens, timeout_seconds)
+        except (httpx.TimeoutException, httpx.NetworkError):
+            if timeout_seconds is not None:
+                raise
+            return await self._complete_once(prompt, temperature, max_tokens, timeout_seconds)
+
+    async def _complete_once(self, prompt, temperature, max_tokens, timeout_seconds) -> str:
         token = await self._get_access_token(timeout_seconds=timeout_seconds)
         body: dict[str, Any] = {
             "model": self.settings.gigachat_model,

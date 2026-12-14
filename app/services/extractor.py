@@ -6,6 +6,10 @@ from typing import Any
 
 from app.services.gigachat import FragmentFiltered, GigaChatError
 
+
+class InvalidEvidence(GigaChatError):
+    """No usable references were returned after retries."""
+
 FIELD_LABELS = {
     "policy_number": "Номер полиса",
     "insurance_type": "Вид страхования",
@@ -80,7 +84,8 @@ def _source_rows(window):
 
 
 def _read_item(item, labels, rows, source):
-    key = item["key"]
+    # Follow-ups have only one possible field. Row references are still checked below.
+    key = "passage" if labels.keys() == {"passage"} else item["key"]
     if key not in labels:
         raise ValueError
     if "rows" in item:
@@ -89,13 +94,27 @@ def _read_item(item, labels, rows, source):
             raise ValueError
         if any(type(i) is not int or not 1 <= i <= len(rows) for i in ids):
             raise ValueError
-        if ids != list(range(ids[0], ids[-1] + 1)):
-            raise ValueError
-        selected = rows[ids[0] - 1:ids[-1]]
-        quote = " ".join(" ".join(line.split()) for _, line in selected)
-        refs = list(dict.fromkeys(page for page, _ in selected))
         supplied = item.get("value")
         value = " ".join(supplied.split()) if isinstance(supplied, str) else ""
+        selected = rows[ids[0] - 1:ids[-1]]
+        if ids != list(range(ids[0], ids[-1] + 1)):
+            # The model sometimes abbreviates a run of repeated table entries as [first,last].
+            # Never splice disjoint clauses or omit intervening qualifications.
+            if not (len(ids) == 2 and selected and value
+                    and all(value in " ".join(line.split()) for _, line in selected)):
+                raise ValueError
+        quote = " ".join(" ".join(line.split()) for _, line in selected)
+        if (key in {"premium", "insurance_sum", "deductible"} and value not in quote
+                and any(ch.isdigit() for ch in value) and not any(ch.isdigit() for ch in quote)):
+            # A table header alone cannot substantiate an amount. Extend the quote
+            # only when the exact amount is immediately below it on the same page.
+            if ids[-1] >= len(rows) or rows[ids[-1]][0] != selected[-1][0]:
+                raise ValueError
+            next_line = " ".join(rows[ids[-1]][1].split())
+            if value not in next_line:
+                raise ValueError
+            quote += " " + next_line
+        refs = list(dict.fromkeys(page for page, _ in selected))
         if not value or value not in quote:
             value = quote
     else:
@@ -152,16 +171,17 @@ async def _read_window(client, window, labels, instruction):
             mapped = [(original_pages[i - 1], part) for i, part in subwindow]
             verified.extend(await _read_window(client, mapped, labels, instruction))
         return verified
-    raise GigaChatError(f"Модель не вернула пригодных ссылок на строки страницы {window[0][0]}. "
-                        "Проверьте выбранную модель в .env и повторите разбор.")
+    raise InvalidEvidence(f"Модель не вернула пригодных ссылок на строки страницы {window[0][0]}. "
+                          "Проверьте выбранную модель в .env и повторите разбор.")
 
 
 async def select_evidence(client, pages, labels, task, *, skipped=None):
     """Use one schema for extraction and follow-up evidence selection."""
     require_model(client)
+    example_key = "passage" if labels.keys() == {"passage"} else "ключ поля"
     instruction = (
         task + "\nДопустимые поля: " + json.dumps(labels, ensure_ascii=False) +
-        '\nВерни только JSON {"items":[{"key":"ключ поля","rows":[1,2],"value":"значение"}]}. '
+        '\nВерни только JSON {"items":[{"key":"' + example_key + '","rows":[1,2],"value":"значение"}]}. '
         "Числа в rows — порядковые номера исходных строк в квадратных скобках. "
         "Выбирай только соседние строки, достаточные для понимания условия, включая оговорки. "
         "Для раздельных условий создавай отдельные элементы. В value помести краткий дословный "
@@ -178,7 +198,7 @@ async def select_evidence(client, pages, labels, task, *, skipped=None):
     group = []
     size = 0
     for index, page in enumerate(pages, 1):
-        if group and size + len(page) + 1 > 5200:
+        if group and (size + len(page) + 1 > 5200 or len(page) >= 2600 or len(group[-1][1]) >= 2600):
             groups.append(group)
             group, size = [], 0
         group.append((index, page))
@@ -217,7 +237,12 @@ async def extract_policy_fields(pages: list[str], client, *, skipped=None) -> di
         "Прочитай фрагмент страхового документа по смыслу, включая таблицы и приложения. "
         "Извлеки явно указанные реквизиты и условия. Номер бланка, лимит на отдельный риск "
         "и общую сумму различай по контексту. Учитывай наименования колонок, "
-        "различай включённые и исключённые риски. Сохраняй область действия каждого лимита.",
+        "различай включённые и исключённые риски. Сохраняй область действия каждого лимита. "
+        "Перечень имущества или мест хранения сам по себе не является перечнем страховых рисков. "
+        "Взнос — premium. Предел возмещения расходов — insurance_sum. Расходы, которые при "
+        "определённом событии владелец оплачивает сам полностью, относятся к exclusions. "
+        "Для таблиц в rows обязательно включи и заголовки, и строку с суммами под ними. "
+        "В value запиши только значение из нужного столбца. Не возвращай один заголовок без суммы.",
         skipped=skipped,
     )
     fields = {}

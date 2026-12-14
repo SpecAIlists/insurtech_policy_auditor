@@ -3,6 +3,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+import httpx
+
 from app.services.extractor import FIELD_LABELS, parse_json
 from app.services.gigachat import GigaChatError
 
@@ -84,7 +86,7 @@ def normalize_scenarios(raw_scenarios: Any, limit: int = 5) -> list[dict[str, st
         else:
             continue
 
-        if len(event) < 5:
+        if len(event) < 2 or event.casefold() in {"да", "нет"}:
             continue
         event = event[:500]
         title = (title or event)[:80]
@@ -154,6 +156,8 @@ async def generate_scenarios(fields: dict[str, Any], client) -> list[dict[str, s
         "- Включи как вероятные страховые случаи из покрытия полиса, так и пограничные ситуации или случаи под возможным исключением.\n"
         "- Не придумывай чужие риски (например, ДТП или угон, если полис не про автомобиль).\n"
         "- Каждый title — короткое название (2–5 слов); каждый event — одно конкретное предложение от 20 до 180 символов.\n"
+        "- Описывай только обстоятельства. Не включай вывод о покрытии или выплате, имена, номера и марки. "
+        "Используй слова «застрахованный», «застрахованное имущество», чтобы событие можно было проверить и по другому договору.\n"
         'Верни строго JSON без пояснений: {"scenarios":[{"title":"...","event":"..."}]}\n'
         "УСЛОВИЯ ПОЛИСА:\n"
         + context
@@ -164,6 +168,6 @@ async def generate_scenarios(fields: dict[str, Any], client) -> list[dict[str, s
         scenarios = normalize_scenarios(parsed, limit=5)
         if scenarios:
             return scenarios
-    except (GigaChatError, ValueError, KeyError, TypeError) as exc:
+    except (GigaChatError, httpx.RequestError, ValueError, KeyError, TypeError) as exc:
         logger.warning("Failed to generate GigaChat What-if scenarios; using defaults: %s", exc)
     return default_scenario_items()

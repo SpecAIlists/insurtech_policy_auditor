@@ -1,7 +1,3 @@
-let currentAnalysisId = null;
-let currentAnalysis = null;
-let selectedScenario = '';
-
 document.body.classList.add('app-ready');
 
 const $ = (id) => document.getElementById(id);
@@ -96,7 +92,10 @@ function renderMarkdown(element, markdown) {
 async function fetchJson(url, options = {}) {
   const response = await fetch(url, options);
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.detail || data.message || `Ошибка ${response.status}`);
+  if (!response.ok) {
+    const message = typeof data.detail === 'string' ? data.detail : data.message || 'Проверьте введённые данные.';
+    throw Object.assign(new Error(message), {status: response.status});
+  }
   return data;
 }
 
@@ -108,32 +107,6 @@ function reveal(element) {
   element.classList.add('revealed');
 }
 
-function showLoading(loading, label = '') {
-  const indicator = $('analysisLoading');
-  const titleEl = $('analysisLoadingTitle');
-  indicator.hidden = !loading;
-  if (loading && titleEl) {
-    titleEl.textContent = label ? `Работаем с полисом: ${label}` : 'Работаем с полисом…';
-  }
-  document.querySelectorAll('.analyze-sample').forEach(btn => {
-    btn.disabled = loading;
-    btn.classList.toggle('is-loading', loading && btn.matches(':active'));
-  });
-  $('pdfInput').disabled = loading;
-  $('dropZone').classList.toggle('is-loading', loading);
-  document.body.classList.toggle('analysis-running', loading);
-  if (loading) {
-    // Never leave results from the previous document visible while another is pending.
-    $('results').hidden = true;
-    $('results').classList.remove('revealed');
-    $('simulationResult').hidden = true;
-    $('answerResult').hidden = true;
-    currentAnalysis = null;
-    currentAnalysisId = null;
-    indicator.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }
-}
-
 function showActionPending(element, message) {
   element.hidden = false;
   element.classList.remove('revealed');
@@ -142,17 +115,205 @@ function showActionPending(element, message) {
   reveal(element);
 }
 
-function formatValue(value) {
-  if (Array.isArray(value)) return value.join('\n');
-  return String(value ?? '');
+const labels = {
+  policy_number:'Номер полиса', insurance_type:'Вид страхования', insurer:'Страховщик', policyholder:'Страхователь', insured:'Объект / застрахованное лицо',
+  insurance_sum:'Страховая сумма / лимит', premium:'Страховая премия', deductible:'Франшиза', term:'Срок действия', territory:'Территория',
+  covered_risks:'Что покрывается', exclusions:'Исключения', claim_procedure:'Порядок обращения', claim_deadline:'Срок уведомления', documents:'Документы для выплаты'
+};
+
+const policies = [null, null];
+const presets = JSON.parse($('presetData').textContent);
+let comparing = false;
+let slot = 0;
+let view = '0';
+let busy = false;
+let recommendationKey = '';
+
+function post(url, payload) {
+  return fetchJson(url, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
+  });
+}
+
+function setBusy(value) {
+  busy = value;
+  document.querySelectorAll('#start button, #results button, #customEvent, #pdfInput').forEach(el => {
+    el.disabled = value;
+  });
+  $('dropZone').setAttribute('aria-disabled', String(value));
+}
+
+function showLoading(loading, label = '') {
+  $('analysisLoading').hidden = !loading;
+  $('analysisLoadingTitle').textContent = label;
+  $('dropZone').classList.toggle('is-loading', loading);
+  document.body.classList.toggle('analysis-running', loading);
+  if (loading) {
+    $('results').hidden = true;
+    $('analysisLoading').scrollIntoView({behavior: 'smooth', block: 'nearest'});
+  }
+}
+
+function updatePicker() {
+  $('singleMode').setAttribute('aria-pressed', String(!comparing));
+  $('compareMode').setAttribute('aria-pressed', String(comparing));
+  $('pairPicker').hidden = !comparing;
+  document.querySelectorAll('.policy-slot').forEach((button, index) => {
+    button.setAttribute('aria-pressed', String(slot === index));
+    button.querySelector('span').textContent = policies[index]?.file_name || 'Выберите PDF или пример';
+  });
+  const action = policies[slot] ? 'Замените' : 'Добавьте';
+  $('slotHint').textContent = `${action} полис ${slot ? 'B' : 'A'} ниже или выберите сразу два PDF. Сравнение откроется автоматически.`;
+}
+
+function setMode(pair) {
+  comparing = pair;
+  slot = pair && policies[0] ? 1 : 0;
+  $('uploadError').hidden = true;
+  updatePicker();
+  if (pair && policies.every(Boolean)) showView('both');
+  else if (!pair && policies[0]) showView('0');
+  else $('results').hidden = true;
+}
+
+$('singleMode').onclick = () => setMode(false);
+$('compareMode').onclick = () => setMode(true);
+$('addPolicy').onclick = () => {
+  setMode(true);
+  $('start').scrollIntoView({behavior:'smooth'});
+};
+document.querySelectorAll('.policy-slot').forEach((button, index) => {
+  button.onclick = () => { slot = index; updatePicker(); };
+});
+
+function showError(message) {
+  $('uploadError').textContent = message;
+  $('uploadError').hidden = false;
+  $('uploadError').scrollIntoView({behavior:'smooth', block:'center'});
+}
+
+async function analyze(inputs) {
+  if (busy || !inputs.length) return;
+  if (inputs.length > 2) return showError('Можно выбрать максимум два PDF.');
+  $('uploadError').hidden = true;
+  if (inputs.length === 2) {
+    comparing = true;
+    slot = 0;
+  }
+  setBusy(true);
+  let failed = false;
+  try {
+    for (const input of inputs) {
+      updatePicker();
+      showLoading(true, (comparing ? `Полис ${slot ? 'B' : 'A'} · ` : 'Разбираем ') + input.name);
+      let result;
+      if (input.sample) {
+        result = await fetchJson('/api/analyze/sample/' + encodeURIComponent(input.sample), {method:'POST'});
+      } else {
+        const form = new FormData();
+        form.append('file', input);
+        result = await fetchJson('/api/analyze', {method:'POST', body:form});
+      }
+      policies[slot] = result;
+      if (!comparing || inputs.length === 2 && slot === 0) policies[1] = null;
+      if (comparing && !policies[1 - slot]) slot = 1 - slot;
+    }
+  } catch (error) {
+    failed = true;
+    showError(error.message);
+  } finally {
+    showLoading(false);
+    setBusy(false);
+    updatePicker();
+  }
+  if (policies[0] && (!comparing || policies[1])) {
+    showView(comparing ? 'both' : '0', !failed);
+  } else if (!failed) {
+    $('pairPicker').scrollIntoView({behavior:'smooth', block:'center'});
+  }
+}
+
+document.querySelectorAll('.analyze-sample').forEach(button => {
+  button.onclick = () => analyze([{sample: button.dataset.id, name: button.querySelector('.sample-type').textContent}]);
+});
+$('pdfInput').onchange = e => {
+  const files = Array.from(e.target.files);
+  e.target.value = '';
+  analyze(files);
+};
+const dropZone = $('dropZone');
+dropZone.onkeydown = e => {
+  if (['Enter', ' '].includes(e.key)) { e.preventDefault(); $('pdfInput').click(); }
+};
+dropZone.ondragover = e => { e.preventDefault(); dropZone.classList.add('dragover'); };
+dropZone.ondragleave = () => dropZone.classList.remove('dragover');
+dropZone.ondrop = e => {
+  e.preventDefault();
+  dropZone.classList.remove('dragover');
+  analyze(Array.from(e.dataTransfer.files));
+};
+
+function policyName(i) {
+  return `Полис ${i ? 'B' : 'A'} · ${policies[i].file_name}`;
+}
+
+function evidenceHtml(text) {
+  return text ? `<details class="field-evidence"><summary>Фрагмент из полиса</summary><p>${escapeHtml(text)}</p></details>` : '';
+}
+
+const comparisonKeys = ['insurance_type', 'premium', 'insurance_sum', 'deductible', 'covered_risks',
+  'exclusions', 'term', 'territory', 'claim_deadline', 'claim_procedure', 'documents',
+  'insured', 'insurer', 'policyholder', 'policy_number'];
+
+function renderRows() {
+  const rows = comparisonKeys.map(key => {
+    const items = policies.map(p => p.fields[key]);
+    const normalized = items.map(item => asText(item?.value).trim().replace(/\s+/g,' ').toLowerCase());
+    const different = normalized[0] !== normalized[1];
+    if (!different && $('onlyDifferences').checked) return '';
+    const cells = items.map((item, i) => {
+      const missing = policies[i].skipped_pages?.length ? 'Не найдено в проверенной части' : 'Не найдено в тексте';
+      return `<div class="policy-cell"><b>${i ? 'B' : 'A'}</b><div class="field-value">${escapeHtml(item ? asText(item.value) : missing)}</div>${evidenceHtml(item?.evidence)}</div>`;
+    });
+    return `<article class="compare-row"><h4>${labels[key]}</h4><div class="two-columns">${cells.join('')}</div></article>`;
+  });
+  $('comparisonRows').innerHTML = rows.join('') || '<p>Различий в извлечённых значениях нет.</p>';
+}
+$('onlyDifferences').onchange = renderRows;
+
+async function getRecommendations() {
+  const box = $('recommendationText');
+  const ids = policies.map(p => p.analysis_id);
+  recommendationKey = ids.join('/');
+  $('retryRecommendation').hidden = true;
+  setBusy(true);
+  showActionPending(box, 'Сопоставляем условия обоих договоров…');
+  try {
+    const data = await post('/api/compare', {analysis_ids: ids});
+    const advice = data.policies.map((p, i) => `<div><b>Полис ${i ? 'B' : 'A'}</b>
+      <p>${escapeHtml(p.advice)}</p>${evidenceHtml(p.citations.join('\n\n'))}</div>`);
+    box.innerHTML = `<p>${escapeHtml(data.summary)}</p>
+      <div class="two-columns advice">${advice.join('')}</div>
+      <p><b>Что уточнить</b> · ${escapeHtml(data.check)}</p>
+      ${data.warnings.map(w => `<p class="ai-warning">${escapeHtml(w)}</p>`).join('')}`;
+  } catch (error) {
+    box.textContent = error.message;
+    $('retryRecommendation').hidden = error.status === 422 || error.status === 404;
+  } finally {
+    box.classList.remove('is-pending');
+    setBusy(false);
+  }
+}
+$('retryRecommendation').onclick = getRecommendations;
+
+function renderComparison() {
+  $('pairNames').innerHTML = policies.map((p, i) => `<div><b>${escapeHtml(policyName(i))}</b>
+    ${p.ai_warning ? `<p class="ai-warning">${escapeHtml(p.ai_warning)}</p>` : ''}</div>`).join('');
+  renderRows();
+  if (policies.map(p => p.analysis_id).join('/') !== recommendationKey) getRecommendations();
 }
 
 function renderAnalysis(data) {
-  currentAnalysis = data;
-  currentAnalysisId = data.analysis_id;
-  const results = $('results');
-  results.hidden = true;
-  results.classList.remove('is-pending');
   $('resultTitle').textContent = data.file_name || 'Полис разобран';
   $('resultMeta').textContent = `${data.page_count ? data.page_count + ' стр. · ' : ''}извлечено ${Object.values(data.fields || {}).filter(Boolean).length} из ${Object.keys(data.fields || {}).length} типов условий`;
   const partial = Boolean(data.skipped_pages?.length);
@@ -162,19 +323,14 @@ function renderAnalysis(data) {
   warning.textContent = data.ai_warning || '';
   renderMarkdown($('narrative'), data.narrative || 'Не удалось подготовить сводку.');
 
-  const labels = {
-    policy_number:'Номер полиса', insurance_type:'Вид страхования', insurer:'Страховщик', policyholder:'Страхователь', insured:'Объект / застрахованное лицо',
-    insurance_sum:'Страховая сумма / лимит', premium:'Страховая премия', deductible:'Франшиза', term:'Срок действия', territory:'Территория',
-    covered_risks:'Что покрывается', exclusions:'Исключения', claim_procedure:'Порядок обращения', claim_deadline:'Срок уведомления', documents:'Документы для выплаты'
-  };
   const fields = data.fields || {};
   const keys = Object.keys(labels);
   const found = keys.filter(k => fields[k] && fields[k].value);
   $('fieldCounter').textContent = `${found.length} / ${keys.length}`;
   $('fieldsGrid').innerHTML = keys.map(key => {
     const item = fields[key];
-    const value = item ? formatValue(item.value) : (partial ? 'Не найдено в проверенной части' : 'Не найдено в извлечённом тексте');
-    const evidence = item?.evidence ? `<details class="field-evidence"><summary>Фрагмент из полиса</summary><p>${escapeHtml(item.evidence)}</p></details>` : '';
+    const value = item ? asText(item.value) : (partial ? 'Не найдено в проверенной части' : 'Не найдено в извлечённом тексте');
+    const evidence = evidenceHtml(item?.evidence);
     return `<article class="field-item ${item ? '' : 'missing'}"><div class="field-label">${escapeHtml(labels[key])}</div><div class="field-value">${escapeHtml(value)}</div>${evidence}</article>`;
   }).join('');
 
@@ -186,158 +342,127 @@ function renderAnalysis(data) {
   $('auditNote').textContent = audit.note || '';
   const gaps = audit.gaps || [];
   $('gapsList').innerHTML = gaps.length ? gaps.map(gap => `<div class="gap-item"><span class="gap-dot"></span><div><b>${escapeHtml(gap.label)}</b><p>${escapeHtml(gap.why)} ${escapeHtml(gap.recommendation || '')}</p></div><span class="severity">${escapeHtml(gap.severity || 'проверить')}</span></div>`).join('') : '<div class="audit-footnote">По контрольному списку незаполненных блоков не обнаружено. Всё равно проверьте приложения и полные правила.</div>';
-
-  const stripTitlePrefix = (title, text) => {
-    const cleanTitle = String(title || '').trim();
-    const cleanText = String(text || '').trim();
-    if (!cleanTitle || !cleanText) return cleanText;
-    const lowTitle = cleanTitle.toLowerCase();
-    const lowText = cleanText.toLowerCase();
-    if (lowText.startsWith(lowTitle)) {
-      const after = cleanText.slice(cleanTitle.length).trimStart();
-      if (after && /^[:—–.-]/.test(after)) {
-        const rest = after.replace(/^[\s:—–.-]+/, '');
-        if (rest.length >= 10) return rest.charAt(0).toUpperCase() + rest.slice(1);
-      }
-    }
-    return cleanText;
-  };
-
-  const scenarios = (data.scenarios || []).map((item, i) => {
-    if (item && typeof item === 'object') {
-      const titleText = String(item.title || item.event || `Сценарий ${i + 1}`).trim();
-      const rawEvent = String(item.event || item.title || '').trim();
-      const eventText = stripTitlePrefix(titleText, rawEvent);
-      return { title: titleText, event: eventText };
-    }
-    const raw = String(item ?? '').trim();
-    const colon = raw.indexOf(':');
-    if (colon > 1 && colon < 48) {
-      const title = raw.slice(0, colon).trim();
-      const rest = raw.slice(colon + 1).trim();
-      if (rest.length >= 10) {
-        return { title, event: rest.charAt(0).toUpperCase() + rest.slice(1) };
-      }
-    }
-    const title = raw.length > 56 ? `${raw.slice(0, 53).trim()}…` : (raw || `Сценарий ${i + 1}`);
-    return { title, event: raw };
-  }).filter(item => item.event.length >= 5);
-
-  $('scenarioChips').innerHTML = scenarios.map((s, i) => {
-    const sameText = !s.event || s.event.toLowerCase() === s.title.toLowerCase();
-    const desc = sameText ? '' : `\n<span class="scenario-chip-desc">${escapeHtml(s.event)}</span>`;
-    return `<button type="button" class="scenario-chip ${i === 0 ? 'active' : ''}" data-event="${escapeHtml(s.event)}"><span class="scenario-chip-title">${escapeHtml(s.title)}</span>${desc}</button>`;
-  }).join('');
-  selectedScenario = scenarios[0]?.event || '';
-  $('customEvent').value = '';
-  $('simulationResult').hidden = true;
-  $('answerResult').hidden = true;
-  showLoading(false);
-  reveal(results);
-  results.scrollIntoView({behavior:'smooth', block:'start'});
 }
 
-async function analyzeSample(id, label = '') {
-  showLoading(true, label);
-  try {
-    const data = await fetchJson(`/api/analyze/sample/${encodeURIComponent(id)}`, {method:'POST'});
-    renderAnalysis(data);
-  } catch (error) {
-    alert(error.message);
-  } finally { showLoading(false); }
+function activeIndices() {
+  return view === 'both' ? [0, 1] : [Number(view)];
 }
 
-document.querySelectorAll('.analyze-sample').forEach(btn => {
-  btn.addEventListener('click', () => {
-    const label = btn.querySelector('.sample-card-title')?.textContent?.trim() || btn.dataset.id;
-    analyzeSample(btn.dataset.id, label);
+function showView(next, scroll = true) {
+  view = next;
+  const pair = view === 'both';
+  $('singleReport').hidden = $('qa').hidden = pair;
+  $('comparison').hidden = !pair;
+  $('views').hidden = !comparing;
+  $('addPolicy').hidden = comparing;
+  document.querySelectorAll('#views button').forEach(button => {
+    button.setAttribute('aria-pressed', String(button.dataset.view === view));
   });
+  $('questionInput').value = '';
+  $('answerResult').hidden = true;
+  $('simulationResult').hidden = true;
+  renderScenarios();
+  if (pair) renderComparison();
+  else renderAnalysis(policies[Number(view)]);
+  reveal($('results'));
+  if (scroll) $('results').scrollIntoView({behavior: 'smooth', block: 'start'});
+}
+
+document.querySelectorAll('#views button').forEach(button => {
+  button.onclick = () => showView(button.dataset.view);
 });
 
-$('pdfInput').addEventListener('change', async (event) => {
-  const file = event.target.files?.[0];
-  if (!file) return;
-  $('selectedFile').textContent = `${file.name} · ${(file.size / 1024 / 1024).toFixed(2)} МБ`;
-  showLoading(true, file.name);
-  try {
-    const form = new FormData(); form.append('file', file);
-    const data = await fetchJson('/api/analyze', {method:'POST', body:form});
-    renderAnalysis(data);
-  } catch (error) { alert(error.message); }
-  finally { showLoading(false); event.target.value = ''; }
-});
-
-const dropZone = $('dropZone');
-dropZone.addEventListener('dragover', e => {e.preventDefault(); dropZone.classList.add('dragover');});
-dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
-dropZone.addEventListener('drop', e => {
-  e.preventDefault(); dropZone.classList.remove('dragover');
-  const file = e.dataTransfer.files?.[0];
-  if (!file) return;
-  const input = $('pdfInput');
-  const transfer = new DataTransfer(); transfer.items.add(file); input.files = transfer.files;
-  input.dispatchEvent(new Event('change', {bubbles:true}));
-});
-
-$('scenarioChips').addEventListener('click', (event) => {
-  const button = event.target.closest('.scenario-chip');
-  if (!button) return;
-  document.querySelectorAll('.scenario-chip').forEach(el => el.classList.remove('active'));
-  button.classList.add('active');
-  selectedScenario = button.dataset.event || '';
+function renderScenarios() {
+  $('simulationScope').textContent = view === 'both' ? 'Одно событие для обоих полисов' : policyName(Number(view));
+  $('runSimulation').textContent = view === 'both' ? 'Проверить оба полиса →' : 'Проверить сценарий →';
+  const seen = new Set();
+  const group = (title, items) => {
+    const chips = items.map(s => {
+      const event = s.event.trim();
+      const key = event.toLowerCase();
+      if (!event || seen.has(key)) return '';
+      seen.add(key);
+      const desc = s.title.toLowerCase() === key ? '' : `<span class="scenario-chip-desc">${escapeHtml(event)}</span>`;
+      return `<button type="button" class="scenario-chip" aria-pressed="false" data-event="${escapeHtml(event)}">
+        <span class="scenario-chip-title">${escapeHtml(s.title)}</span>${desc}</button>`;
+    }).join('');
+    return chips ? `<h4>${title}</h4>${chips}` : '';
+  };
+  const tailored = activeIndices().map(i => {
+    const items = policies[i].scenarios.filter(item => !presets.some(p => p.event === item.event));
+    return group(view === 'both' ? `Из полиса ${i ? 'B' : 'A'}` : 'По вашему полису', items);
+  });
+  $('scenarioChips').innerHTML = tailored.join('') + group('Типовые события', presets);
   $('customEvent').value = '';
-});
+  chooseScenario($('scenarioChips').querySelector('button'));
+}
 
-$('runSimulation').addEventListener('click', async () => {
-  if (!currentAnalysisId) return alert('Сначала разберите полис.');
-  const eventText = $('customEvent').value.trim() || selectedScenario;
-  if (eventText.length < 5) return alert('Опишите страховое событие.');
-  const btn = $('runSimulation');
-  btn.disabled = true;
-  btn.classList.add('is-busy');
-  btn.innerHTML = '<span class="button-spinner" aria-hidden="true"></span> Проверяем…';
-  const resultBox = $('simulationResult');
-  showActionPending(resultBox, 'Проверяем сценарий по условиям полиса…');
+function chooseScenario(button) {
+  $('customEvent').setCustomValidity('');
+  $('selectedEvent').textContent = button
+    ? 'Выбрано событие «' + button.querySelector('.scenario-chip-title').textContent + '»'
+    : 'Выбран свой сценарий';
+  $('scenarioChips').querySelectorAll('button').forEach(chip => {
+    chip.classList.toggle('active', chip === button);
+    chip.setAttribute('aria-pressed', String(chip === button));
+  });
+  $('simulationResult').hidden = true;
+}
+
+$('scenarioChips').onclick = e => {
+  const button = e.target.closest('.scenario-chip');
+  if (!button) return;
+  $('customEvent').value = '';
+  chooseScenario(button);
+};
+$('customEvent').oninput = () => {
+  chooseScenario($('customEvent').value.trim() ? null : $('scenarioChips').querySelector('button'));
+};
+
+$('runSimulation').onclick = async () => {
+  const event = $('customEvent').value.trim() || $('scenarioChips').querySelector('.active')?.dataset.event;
+  if (!event || event.length < 2) {
+    $('customEvent').setCustomValidity('Опишите событие хотя бы двумя символами.');
+    $('customEvent').reportValidity();
+    return;
+  }
+  setBusy(true);
+  const indices = activeIndices();
+  const box = $('simulationResult');
+  box.innerHTML = `<b>${escapeHtml(event)}</b><div class="${indices.length === 2 ? 'two-columns' : ''}">` +
+    indices.map(i => `<section><h4>${escapeHtml(policyName(i))}</h4><div id="outcome${i}">В очереди…</div></section>`).join('') + '</div>';
+  reveal(box);
+  box.scrollIntoView({behavior:'smooth', block:'nearest'});
   try {
-    const data = await fetchJson('/api/simulate', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({analysis_id:currentAnalysisId, event:eventText})});
-    resultBox.classList.remove('is-pending');
-    if (data.result) {
-      renderMarkdown(resultBox, data.result);
-    } else {
-      const markdown = [
-        data.ai_warning ? `> ⚠️ ${data.ai_warning}` : '',
-        `### ${data.status || 'Результат'}`,
-        data.explanation || '',
-        `**Покрытие:** ${data.relevant_coverage || 'Не найдено'}`,
-        `**Исключения:** ${data.relevant_exclusions || 'Не найдено'}`,
-        '**Что сделать дальше:**',
-        ...(data.next_steps || []).map(step => `- ${step}`),
-        data.disclaimer || ''
-      ].filter(Boolean).join('\n\n');
-      renderMarkdown(resultBox, markdown);
+    // Each policy has its own citations and errors. Keep requests sequential for GigaChat.
+    for (const i of indices) {
+      const target = $('outcome' + i);
+      showActionPending(target, 'Проверяем условия…');
+      try {
+        const data = await post('/api/simulate', {analysis_id: policies[i].analysis_id, event});
+        renderMarkdown(target, data.result);
+      } catch (error) {
+        target.textContent = 'Не удалось проверить сценарий. ' + error.message;
+      } finally {
+        target.classList.remove('is-pending');
+      }
     }
-  } catch (error) {
-    resultBox.classList.remove('is-pending');
-    renderMarkdown(resultBox, `**Не удалось проверить сценарий.** ${error.message}`);
+  } finally {
+    setBusy(false);
   }
-  finally {
-    btn.disabled = false;
-    btn.classList.remove('is-busy');
-    btn.innerHTML = 'Проверить сценарий <span>→</span>';
-  }
-});
+};
 
 $('askForm').addEventListener('submit', async (event) => {
   event.preventDefault();
-  if (!currentAnalysisId) return alert('Сначала разберите полис.');
+  const currentAnalysisId = policies[Number(view)].analysis_id;
   const question = $('questionInput').value.trim(); if (!question) return;
   const box = $('answerResult');
   const submitButton = $('askForm').querySelector('button[type="submit"]');
-  submitButton.disabled = true;
+  setBusy(true);
   submitButton.classList.add('is-busy');
   showActionPending(box, 'Ищем ответ в полисе и справочных материалах…');
   try {
-    const data = await fetchJson('/api/ask', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({analysis_id:currentAnalysisId, question})});
+    const data = await post('/api/ask', {analysis_id: currentAnalysisId, question});
     const answerParts = [data.answer || 'Ответ не найден.'];
     if (data.sources?.length) answerParts.push('**Источники:**\n' + data.sources.map(source => `- [${source.source}](${source.url})`).join('\n'));
     box.classList.remove('is-pending');
@@ -346,7 +471,7 @@ $('askForm').addEventListener('submit', async (event) => {
     box.classList.remove('is-pending');
     renderMarkdown(box, `**Не удалось получить ответ.** ${error.message}`);
   } finally {
-    submitButton.disabled = false;
+    setBusy(false);
     submitButton.classList.remove('is-busy');
   }
 });
