@@ -244,7 +244,7 @@ async def simulate(payload: SimulateRequest):
 @app.post('/api/ask')
 async def ask(payload: AskRequest):
     analysis = _get_analysis(payload.analysis_id)
-    return await workflow.answer(analysis['pages'], payload.question)
+    return await workflow.answer(analysis['pages'], payload.question, fields=analysis['fields'])
 
 
 @app.get('/api/metrics')

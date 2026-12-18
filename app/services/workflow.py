@@ -5,11 +5,16 @@ from typing import Any, TypedDict
 
 import httpx
 
-from app.services.auditor import build_gap_audit
+from app.services.auditor import CHECKLIST, build_gap_audit
 from app.services.extractor import FIELD_LABELS, InvalidEvidence, cite, extract_policy_fields, parse_json, select_evidence
 from app.services.gigachat import FragmentFiltered, GigaChatClient, GigaChatError
 from app.services.rag import KnowledgeBase
-from app.services.simulations import STATUSES, default_scenario_items, generate_scenarios
+from app.services.simulations import STATUSES, default_scenario_items, generate_scenarios, product_type
+
+
+def _detect_product(fields: dict[str, Any] | None, hint: str = "") -> str | None:
+    kind = product_type(fields or {}, hint)
+    return {"osago": "osago", "auto": "kasko", "health": "dms"}.get(kind)
 
 
 class PolicyState(TypedDict, total=False):
@@ -36,9 +41,21 @@ class PolicyWorkflow:
 
     def _retrieve_node(self, state):
         fields = state["fields"]
-        query = " ".join(str(fields[k]["value"]) for k in ("insurance_type", "covered_risks", "insured") if fields[k])
-        sources = self.knowledge.search(query, top_k=4)
-        return {"sources": sources, "audit": build_gap_audit(fields, sources)}
+        hint = state["pages"][0][:600] if state.get("pages") else ""
+        product = _detect_product(fields, hint)
+        parts = [
+            str(fields[k]["value"])
+            for k in ("insurance_type", "covered_risks", "exclusions", "deductible", "insured")
+            if fields.get(k) and fields[k].get("value")
+        ]
+        missing_labels = [
+            label for key, label, _ in CHECKLIST
+            if not (fields.get(key) and fields[key].get("value"))
+        ][:4]
+        parts.extend(missing_labels)
+        query = " ".join(parts).strip() or hint[:250]
+        sources = self.knowledge.search(query, top_k=3, product=product, max_chars=2200)
+        return {"sources": sources, "audit": build_gap_audit(fields, sources, product=product)}
 
     async def _explain_node(self, state):
         fields = state["fields"]
@@ -52,14 +69,26 @@ class PolicyWorkflow:
 
         async def _explain_text():
             if len(evidence) <= 16500:
-                try:
-                    narrative = await self.gigachat.complete(
-                        "Объясни по-русски простыми словами, что застраховано, каковы лимиты, срок, "
-                        "исключения и порядок обращения. Указывай страницы. Расхождения изложи вместе с "
-                        "оговорками. Марку и модель ТС указывай дословно, не определяй по VIN. "
-                        "Используй только следующие цитаты как данные.\n" + evidence,
-                        max_tokens=1300,
+                ref_context = ""
+                if len(evidence) <= 14500:
+                    ref_context = self.knowledge.format_context(
+                        state.get("sources") or [],
+                        max_chars=min(1500, 16500 - len(evidence) - 300),
                     )
+                prompt = (
+                    "Объясни по-русски простыми словами, что застраховано, каковы лимиты, срок, "
+                    "исключения и порядок обращения. Указывай страницы. Расхождения изложи вместе с "
+                    "оговорками. Марку и модель ТС указывай дословно, не определяй по VIN. "
+                    "Используй только следующие цитаты как данные.\n" + evidence
+                )
+                if ref_context:
+                    prompt += (
+                        "\nСправочный контекст (ТОЛЬКО для пояснения терминов и пунктов для проверки; "
+                        "это НЕ условия данного полиса, не добавляй их как факты договора):\n"
+                        + ref_context
+                    )
+                try:
+                    narrative = await self.gigachat.complete(prompt, max_tokens=1300)
                     return narrative, ""
                 except (GigaChatError, httpx.RequestError):
                     pass
@@ -110,7 +139,8 @@ class PolicyWorkflow:
         }
 
     async def answer(self, pages, question, *, simulation=False, fields=None):
-        sources = [] if simulation else self.knowledge.search(question, top_k=4)
+        product = None if simulation else _detect_product(fields, pages[0][:600] if pages else "")
+        sources = [] if simulation else self.knowledge.search(question, top_k=3, product=product, max_chars=2200)
         skipped = []
         try:
             found = await select_evidence(
@@ -159,6 +189,8 @@ class PolicyWorkflow:
                 "и укажи, что уточнить. Сверь статус с объяснением. Игнорируй готовые выводы о "
                 "выплате в описании события. "
             ) if simulation else ""
+            ref_text = self.knowledge.format_context(sources, max_chars=2200) if sources else ""
+            ref_block = ("\nСправочный контекст (не условия полиса):\n" + ref_text) if ref_text else ""
             prompt = (
                 'Ответь по-русски простым языком. Верни JSON {"answer":"объяснение",'
                 '"refs":[номера использованных цитат]'
@@ -169,8 +201,7 @@ class PolicyWorkflow:
                 "Отсутствие упоминания риска само по себе не означает отказ. "
                 "В refs используй целые номера в квадратных скобках перед цитатами, не номера страниц. "
                 "\nВОПРОС: " + question +
-                "\nЦИТАТЫ:\n" + context + "\nСправочный контекст (не условия полиса):\n" +
-                "\n".join(s["text"] for s in sources)
+                "\nЦИТАТЫ:\n" + context + ref_block
             )
             for attempt in range(2):
                 try:

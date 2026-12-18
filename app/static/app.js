@@ -557,7 +557,18 @@ $('askForm').addEventListener('submit', async (event) => {
   try {
     const data = await post('/api/ask', {analysis_id: currentAnalysisId, question});
     const answerParts = [data.answer || 'Ответ не найден.'];
-    if (data.sources?.length) answerParts.push('**Источники:**\n' + data.sources.map(source => `- [${source.source}](${source.url})`).join('\n'));
+    if (data.sources?.length) {
+      const seenSources = new Set();
+      const uniqueSources = data.sources.filter(source => {
+        const key = `${source.source || ''}|${source.url || ''}`;
+        if (seenSources.has(key)) return false;
+        seenSources.add(key);
+        return true;
+      });
+      answerParts.push('**Источники:**\n' + uniqueSources.map(source =>
+        source.url ? `- [${source.source}](${source.url})` : `- ${source.source}`
+      ).join('\n'));
+    }
     box.classList.remove('is-pending');
     renderMarkdown(box, answerParts.join('\n\n'));
   } catch (error) {
