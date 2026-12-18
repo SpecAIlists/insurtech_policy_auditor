@@ -98,6 +98,13 @@ async def _run_analysis(data: bytes, file_name: str) -> dict[str, Any]:
 
 async def _analyze_pages(pages: list[str], file_name: str) -> dict[str, Any]:
     result = await workflow.analyze(pages, file_name)
+    if getattr(app.state, "gigachat_probe", {}).get("status") == "unavailable":
+        app.state.gigachat_probe = {
+            "status": "available",
+            "available": True,
+            "message": "GigaChat API responded successfully.",
+            "checked_at": datetime.now(timezone.utc).isoformat(),
+        }
     analysis_id = str(uuid.uuid4())
     result.update({
         "analysis_id": analysis_id,
@@ -160,7 +167,9 @@ async def probe_gigachat_on_startup(application: FastAPI | None = None) -> None:
 
 
 @app.get('/api/health')
-async def health():
+async def health(refresh: bool = False):
+    if refresh:
+        await probe_gigachat_on_startup(app)
     probe = getattr(app.state, "gigachat_probe", {
         "status": "not_checked",
         "available": False,
