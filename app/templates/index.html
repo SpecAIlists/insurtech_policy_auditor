@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <title>{{ app_name }}</title>
-  <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}?v=20261218-1">
+  <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}?v=20261218-2">
 </head>
 <body>
   <header class="topbar">
@@ -120,6 +120,11 @@
             <div id="narrative" class="narrative"></div>
           </section>
 
+          <section class="panel exclusions-panel" id="exclusionsPanel" hidden>
+            <div class="section-heading compact"><div><div class="step-label">ОСОБОЕ ВНИМАНИЕ</div><h3>Исключения и подводные камни</h3></div><span class="quiet-note">За что могут отказать в выплате</span></div>
+            <div id="exclusionsList" class="exclusions-list"></div>
+          </section>
+
           <section class="panel fields-panel">
             <div class="section-heading compact"><div><div class="step-label">ИЗВЛЕЧЁННЫЕ УСЛОВИЯ</div><h3>Что удалось найти</h3></div><span class="field-counter" id="fieldCounter">0 / 15</span></div>
             <div id="fieldsGrid" class="fields-grid"></div>
@@ -130,6 +135,11 @@
             <div class="audit-progress"><span id="auditProgressBar"></span></div>
             <p class="audit-caption" id="auditCaption"></p>
             <div id="gapsList" class="gaps-list"></div>
+            <div id="coverageGapsBlock" class="coverage-gaps-block" hidden>
+              <h4>Сравнение с публичными правилами (дыры в покрытии)</h4>
+              <div id="coverageGapsList" class="gaps-list"></div>
+            </div>
+            <div id="auditSourcesBlock" class="audit-sources-block" hidden></div>
             <div class="audit-footnote" id="auditNote"></div>
           </section>
 
@@ -142,7 +152,10 @@
             <textarea id="customEvent" class="custom-event" rows="2" maxlength="1500" placeholder="Например, угон автомобиля с платной стоянки"></textarea>
             <div class="action-row">
               <span class="micro-hint" id="selectedEvent" aria-live="polite"></span>
-              <button class="primary-button" id="runSimulation">Проверить сценарий <span>→</span></button>
+              <div class="action-buttons">
+                <button type="button" class="primary-button" id="runSimulation">Проверить сценарий <span>→</span></button>
+                <button type="button" class="secondary-button" id="runAllScenarios">Проверить все 5 событий</button>
+              </div>
             </div>
             <div id="simulationResult" class="simulation-result" hidden></div>
           </section>
@@ -178,6 +191,6 @@
     </section>
     <footer><span>полис<span class="footer-dot">.</span>понятно</span><span>Учебный прототип · Версия {{ request.app.version }}</span><a href="#start">Наверх ↑</a></footer>
   </main>
-  <script src="{{ url_for('static', path='/app.js') }}?v=20261218-1" defer></script>
+  <script src="{{ url_for('static', path='/app.js') }}?v=20261218-2" defer></script>
 </body>
 </html>
