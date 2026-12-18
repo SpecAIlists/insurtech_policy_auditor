@@ -165,3 +165,33 @@ class GigaChatClient:
         if not response.strip():
             raise GigaChatError("GigaChat API вернул пустой ответ на пробный запрос")
         return response
+
+    async def embed(self, texts: list[str], timeout_seconds: float | None = None) -> list[list[float]]:
+        """Compute embeddings via GigaChat /embeddings API."""
+        if not texts:
+            return []
+        token = await self._get_access_token(timeout_seconds=timeout_seconds)
+        body: dict[str, Any] = {
+            "model": self.settings.gigachat_embeddings_model,
+            "input": texts,
+        }
+        url = f"{self.settings.gigachat_api_base}/embeddings"
+        async with self._create_http_client(timeout_seconds=timeout_seconds) as client:
+            response = await client.post(
+                url,
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                json=body,
+            )
+            if response.is_error:
+                raise GigaChatError(
+                    f"GigaChat Embeddings API вернул {response.status_code}. Проверьте доступ к модели эмбеддингов."
+                )
+            payload = response.json()
+        try:
+            items = sorted(payload["data"], key=lambda item: item.get("index", 0))
+            vectors = [list(map(float, item["embedding"])) for item in items]
+            if len(vectors) != len(texts):
+                raise ValueError("embedding count mismatch")
+            return vectors
+        except (KeyError, TypeError, ValueError) as exc:
+            raise GigaChatError("Неожиданный формат ответа GigaChat Embeddings API") from exc

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import math
 import re
@@ -55,6 +56,30 @@ _META_LINE_RE = re.compile(
     re.I,
 )
 
+# Synonym / concept groups for insurance domain retrieval (stems/canonical tokens).
+_SYNONYM_GROUPS: tuple[tuple[str, ...], ...] = (
+    ("дтп", "авар", "столкновен", "наезд"),
+    ("угон", "хищен", "краж", "похищ"),
+    ("отказ", "исключен", "ограничен", "непокрыт"),
+    ("выплат", "возмещен", "компенсац"),
+    ("ремонт", "стоа", "восстановлен"),
+    ("врач", "клиник", "терапевт", "медицинск", "поликлиник"),
+    ("болезн", "заболеван", "травм", "остр"),
+    ("франшиз", "участ"),
+    ("лимит", "сумм", "подлимит", "предел"),
+    ("прем", "взнос", "стоимост", "тариф"),
+    ("утс", "товарн"),
+    ("суброгац", "регресс"),
+    ("срок", "период", "ожидан"),
+    ("полис", "договор", "страхов"),
+)
+
+INSURANCE_SYNONYMS: dict[str, str] = {}
+for _idx, _group in enumerate(_SYNONYM_GROUPS):
+    _concept = f"__concept_{_idx}__"
+    for _stem in _group:
+        INSURANCE_SYNONYMS[_stem] = _concept
+
 
 def _stem_ru(token: str) -> str:
     if len(token) < 5 or not ("а" <= token[0] <= "я"):
@@ -75,13 +100,30 @@ def _tokens(text: str) -> list[str]:
     return result
 
 
+def _expanded_tokens(text: str) -> list[str]:
+    base = _tokens(text)
+    expanded = list(base)
+    for token in base:
+        for prefix, concept in INSURANCE_SYNONYMS.items():
+            if token == prefix or token.startswith(prefix):
+                expanded.append(concept)
+    return expanded
+
+
+def _add_hashed_feature(vector: list[float], feature: str, weight: float) -> None:
+    digest = hashlib.blake2b(feature.encode("utf-8"), digest_size=8).digest()
+    value = int.from_bytes(digest[:4], "little") % DIMENSIONS
+    sign = 1.0 if digest[4] % 2 == 0 else -1.0
+    vector[value] += sign * weight
+
+
 def _hash_embedding(text: str) -> list[float]:
     vector = [0.0] * DIMENSIONS
-    for token in _tokens(text):
-        digest = hashlib.blake2b(token.encode("utf-8"), digest_size=8).digest()
-        value = int.from_bytes(digest[:4], "little") % DIMENSIONS
-        sign = 1.0 if digest[4] % 2 == 0 else -1.0
-        vector[value] += sign
+    for token in _expanded_tokens(text):
+        _add_hashed_feature(vector, token, 1.0)
+        if not token.startswith("__concept_") and len(token) >= 5:
+            for i in range(len(token) - 3):
+                _add_hashed_feature(vector, f"4g:{token[i:i+4]}", 0.35)
     norm = math.sqrt(sum(v * v for v in vector)) or 1.0
     return [v / norm for v in vector]
 
@@ -160,7 +202,30 @@ class KnowledgeBase:
         self._idf: dict[str, float] = {}
         self._load_files()
         self._compute_idf()
+        self._maybe_embed_with_gigachat()
         self._init_chroma()
+
+    def _maybe_embed_with_gigachat(self) -> None:
+        """Optionally replace hash embeddings with GigaChat embeddings when enabled."""
+        settings = get_settings()
+        if not settings.rag_use_gigachat_embeddings or not settings.gigachat_api_key or not self.documents:
+            return
+        try:
+            asyncio.get_running_loop()
+            return
+        except RuntimeError:
+            pass
+        try:
+            from app.services.gigachat import GigaChatClient
+
+            client = GigaChatClient()
+            vectors = asyncio.run(client.embed([d["text"] for d in self.documents], timeout_seconds=15.0))
+            if len(vectors) == len(self.documents) and all(vectors):
+                for doc, vec in zip(self.documents, vectors):
+                    doc["_embedding"] = vec
+        except Exception:
+            # Keep deterministic offline hash embeddings if API is unreachable.
+            pass
 
     def _load_files(self) -> None:
         knowledge_dir = BASE_DIR / "data" / "knowledge"
@@ -300,9 +365,11 @@ class KnowledgeBase:
         if not candidates:
             return []
 
-        q_tokens = _tokens(query)
+        q_tokens = _expanded_tokens(query)
         q_set = set(q_tokens)
         q_emb = _hash_embedding(query)
+        q_idf_total = sum(self._idf.get(t, 1.0) for t in q_set) or 1.0
+        doc_by_id = {d["id"]: d for d in candidates}
 
         if self.collection is not None:
             try:
@@ -321,7 +388,15 @@ class KnowledgeBase:
                 distances = result.get("distances", [[]])[0]
                 for doc_id, doc, meta, distance in zip(ids, docs, metas, distances):
                     doc_product = meta.get("product", "general")
-                    base_score = 1.0 - float(distance)
+                    dense = max(0.0, 1.0 - float(distance))
+                    doc_entry = doc_by_id.get(doc_id)
+                    if doc_entry and q_set:
+                        doc_expanded = set(_expanded_tokens(doc))
+                        overlap = q_set & doc_expanded
+                        lexical = sum(self._idf.get(t, 1.0) for t in overlap) / q_idf_total
+                        base_score = dense * 0.55 + lexical * 0.45
+                    else:
+                        base_score = dense
                     if target_product and doc_product == target_product:
                         base_score += 0.05
                     if base_score >= min_score:
@@ -341,10 +416,10 @@ class KnowledgeBase:
 
         if not q_set:
             return []
-        q_idf_total = sum(self._idf.get(t, 1.0) for t in q_set) or 1.0
         scored: list[tuple[float, dict[str, Any]]] = []
         for doc in candidates:
-            overlap_tokens = q_set & doc["_tokens"]
+            doc_expanded = set(_expanded_tokens(doc["text"]))
+            overlap_tokens = q_set & doc_expanded
             if not overlap_tokens:
                 continue
             lexical = sum(self._idf.get(t, 1.0) for t in overlap_tokens) / q_idf_total
