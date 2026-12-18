@@ -121,12 +121,15 @@ const labels = {
   covered_risks:'Что покрывается', exclusions:'Исключения', claim_procedure:'Порядок обращения', claim_deadline:'Срок уведомления', documents:'Документы для выплаты'
 };
 
-const policies = [null, null];
-let comparing = false;
-let slot = 0;
+const MAX_POLICIES = 3;
+let slots = [null];
+let activeSlot = 0;
 let view = '0';
 let busy = false;
 let recommendationKey = '';
+
+const policyLabel = (i) => `Полис ${i + 1}`;
+const policyName = (i) => `${policyLabel(i)} · ${slots[i].file_name}`;
 
 function post(url, payload) {
   return fetchJson(url, {
@@ -153,37 +156,82 @@ function showLoading(loading, label = '') {
   }
 }
 
-function updatePicker() {
-  $('singleMode').setAttribute('aria-pressed', String(!comparing));
-  $('compareMode').setAttribute('aria-pressed', String(comparing));
-  $('pairPicker').hidden = !comparing;
-  document.querySelectorAll('.policy-slot').forEach((button, index) => {
-    button.setAttribute('aria-pressed', String(slot === index));
-    button.querySelector('span').textContent = policies[index]?.file_name || 'Выберите PDF или пример';
+function renderSlots() {
+  const canRemove = slots.length > 1;
+  const items = slots.map((policy, index) => {
+    const fileName = policy?.file_name || 'Выберите PDF или пример';
+    const badge = policy ? '<span class="policy-slot-badge">Загружен</span>' : '';
+    const remove = canRemove
+      ? `<button type="button" class="policy-slot-remove" data-remove="${index}" aria-label="Убрать ${policyLabel(index)}" title="Убрать ${policyLabel(index)}">×</button>`
+      : '';
+    return `<div class="policy-slot-item${canRemove ? ' has-remove' : ''}" data-slot="${index}">
+      <button type="button" class="policy-slot" data-slot="${index}" aria-pressed="${index === activeSlot}">
+        <span class="policy-slot-head"><b>${policyLabel(index)}</b>${badge}</span>
+        <span class="policy-slot-file">${escapeHtml(fileName)}</span>
+      </button>${remove}
+    </div>`;
   });
-  const action = policies[slot] ? 'Замените' : 'Добавьте';
-  $('slotHint').textContent = `${action} полис ${slot ? 'B' : 'A'} ниже или выберите сразу два файла. Сравнение откроется автоматически.`;
+  if (slots.length < MAX_POLICIES) {
+    items.push(`<button type="button" id="addPolicySlot" class="add-slot-button" aria-label="Добавить ещё полис (до ${MAX_POLICIES})">
+      <span class="add-slot-plus" aria-hidden="true">+</span>
+      <span>Добавить полис</span>
+    </button>`);
+  }
+  const container = $('slots');
+  container.innerHTML = items.join('');
+  container.querySelectorAll('button').forEach(btn => { btn.disabled = busy; });
+
+  if (slots.length === 1) {
+    $('slotHint').textContent = slots[0]
+      ? 'Полис загружен. Нажмите «+», чтобы добавить ещё полис для сравнения (до 3), или замените текущий.'
+      : 'Загрузите PDF или выберите пример ниже. Нажмите «+», чтобы добавить до 3 полисов для сравнения.';
+  } else {
+    const empty = slots.filter(s => !s).length;
+    const action = slots[activeSlot] ? 'Замените' : 'Добавьте';
+    $('slotHint').textContent = empty
+      ? `${action} ${policyLabel(activeSlot).toLowerCase()} ниже или перетащите сразу несколько PDF. Когда все будут загружены, откроется сравнение.`
+      : `Все ${slots.length} полиса загружены. Нажмите на нужный полис, чтобы заменить его, или «+», чтобы добавить ещё.`;
+  }
 }
 
-function setMode(pair) {
-  comparing = pair;
-  slot = pair && policies[0] ? 1 : 0;
+function addSlot() {
+  if (busy || slots.length >= MAX_POLICIES) return;
+  slots.push(null);
+  activeSlot = slots.length - 1;
+  recommendationKey = '';
   $('uploadError').hidden = true;
-  updatePicker();
-  if (pair && policies.every(Boolean)) showView('both');
-  else if (!pair && policies[0]) showView('0');
+  $('results').hidden = true;
+  renderSlots();
+}
+
+function removeSlot(index) {
+  if (busy || slots.length <= 1) return;
+  slots.splice(index, 1);
+  if (activeSlot >= slots.length) activeSlot = slots.length - 1;
+  else if (activeSlot > index) activeSlot -= 1;
+  recommendationKey = '';
+  $('uploadError').hidden = true;
+  renderSlots();
+  if (slots.every(Boolean)) showView(slots.length > 1 ? 'all' : '0', false);
   else $('results').hidden = true;
 }
 
-$('singleMode').onclick = () => setMode(false);
-$('compareMode').onclick = () => setMode(true);
-$('addPolicy').onclick = () => {
-  setMode(true);
-  $('start').scrollIntoView({behavior:'smooth'});
-};
-document.querySelectorAll('.policy-slot').forEach((button, index) => {
-  button.onclick = () => { slot = index; updatePicker(); };
+$('slots').addEventListener('click', e => {
+  if (busy) return;
+  const removeBtn = e.target.closest('.policy-slot-remove');
+  if (removeBtn) return removeSlot(Number(removeBtn.dataset.remove));
+  if (e.target.closest('#addPolicySlot')) return addSlot();
+  const slotBtn = e.target.closest('.policy-slot');
+  if (slotBtn) {
+    activeSlot = Number(slotBtn.dataset.slot);
+    renderSlots();
+  }
 });
+
+$('addPolicy').onclick = () => {
+  if (slots.length < MAX_POLICIES) addSlot();
+  $('start').scrollIntoView({behavior: 'smooth'});
+};
 
 function showError(message) {
   $('uploadError').textContent = message;
@@ -191,323 +239,66 @@ function showError(message) {
   $('uploadError').scrollIntoView({behavior:'smooth', block:'center'});
 }
 
-const handwriting = $('handwriting');
-handwriting?.addEventListener('change', () => {
-  $('handwritingOptions').hidden = !handwriting.checked;
-});
-
-async function requestTranscript(form) {
-  const unavailable = 'На этом сервере нет распознавания. Перезапустите приложение и обновите страницу.';
-  if (!handwriting?.dataset.url) throw new Error(unavailable);
-  try {
-    return await fetchJson(handwriting.dataset.url, {method: 'POST', body: form});
-  } catch (error) {
-    if (error.status === 404) throw new Error(unavailable);
-    throw error;
-  }
-}
-
-function reviewTranscript(file, {pages, baseline}, isPhoto) {
-  const dialog = $('reviewDialog');
-  const preview = $('reviewPhoto');
-  const status = $('previewStatus');
-  const editor = $('reviewText');
-  const marker = $('noteHighlight');
-  const viewport = $('reviewOriginal');
-  const canvas = $('reviewCanvas');
-  const noteLinks = new Map();
-  let selectedNote = null;
-  const edits = pages.map(page => page.text);
-  const added = pages.map(() => new Set());
-  const listeners = new AbortController();
-  const on = (id, event, handler) => $(id).addEventListener(event, handler, {signal: listeners.signal});
-  let index = 0, zoom = 100, pending, imageUrl;
-  $('reviewFile').textContent = file.name;
-  dialog.returnValue = '';
-
-  function centerMarker() {
-    if (marker.hidden || preview.hidden) return;
-    const list = $('reviewSuggestions');
-    const active = noteLinks.get(selectedNote);
-    if (active) {
-      const {top, bottom} = active.getBoundingClientRect();
-      const panel = list.getBoundingClientRect();
-      if (bottom > panel.bottom || top < panel.top)
-        list.scrollTop += (top + bottom - panel.top - panel.bottom) / 2;
-    }
-    const area = viewport.getBoundingClientRect();
-    const box = marker.getBoundingClientRect();
-    viewport.scrollBy({
-      left: box.left + box.width / 2 - area.left - viewport.clientWidth / 2,
-      top: box.top + box.height / 2 - area.top - viewport.clientHeight / 2
-    });
-  }
-  const observer = new ResizeObserver(centerMarker);
-  observer.observe(canvas);
-  observer.observe(viewport);
-
-  function highlight(note) {
-    noteLinks.get(selectedNote)?.setAttribute('aria-pressed', 'false');
-    selectedNote = note;
-    noteLinks.get(note)?.setAttribute('aria-pressed', 'true');
-    marker.hidden = !note?.box;
-    const hint = $('positionHint');
-    hint.textContent = '';
-    if (!note) return;
-    if (!note.box) {
-      hint.textContent = 'Место записи определить не удалось. Сверьте её вручную.';
-      return;
-    }
-    const [x, y, right, bottom] = note.box;
-    Object.assign(marker.style, {
-      left: x * 100 + '%', top: y * 100 + '%',
-      width: (right - x) * 100 + '%', height: (bottom - y) * 100 + '%'
-    });
-    hint.textContent = note.source === 'estimate' ? 'Примерная область по оценке GigaChat. Проверьте запись.'
-      : note.source === 'ocr' ? 'Строка найдена при распознавании скана.' : 'Фрагмент из текста PDF.';
-    centerMarker();
-  }
-
-  function noteButton(note) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'note-link' + (note.box ? '' : ' unlocated');
-    button.textContent = note.text;
-    button.setAttribute('aria-label', note.text);
-    button.title = note.box ? 'Показать на оригинале' : 'Место не определено';
-    button.setAttribute('aria-pressed', 'false');
-    button.onclick = () => highlight(selectedNote === note ? null : note);
-    noteLinks.set(note, button);
-    return button;
-  }
-
-  function releaseImage() {
-    pending?.abort();
-    preview.hidden = true;
-    preview.removeAttribute('src');
-    if (imageUrl) URL.revokeObjectURL(imageUrl);
-    imageUrl = null;
-  }
-
-  async function loadOriginal(number) {
-    releaseImage();
-    const request = pending = new AbortController();
-    status.textContent = 'Загружаем оригинал…';
-    try {
-      let blob = file;
-      if (!isPhoto) {
-        const form = new FormData();
-        form.append('file', file);
-        form.append('page', number);
-        const response = await fetch(handwriting.dataset.url + '/preview', {
-          method: 'POST', body: form, signal: request.signal
-        });
-        if (!response.ok) throw new Error();
-        blob = await response.blob();
-      }
-      if (request.signal.aborted) return;
-      imageUrl = URL.createObjectURL(blob);
-      preview.src = imageUrl;
-      await preview.decode();
-      if (request.signal.aborted) return;
-      status.textContent = '';
-      preview.hidden = false;
-      viewport.scrollTo(0, 0);
-      centerMarker();
-    } catch {
-      if (!request.signal.aborted) status.textContent = 'Не удалось открыть оригинал. Сверьте текст с исходным файлом.';
-    }
-  }
-
-  function setZoom(value) {
-    zoom = value;
-    canvas.style.width = value + '%';
-    $('zoomFit').textContent = value + '%';
-    $('zoomOut').disabled = value <= 50;
-    $('zoomIn').disabled = value >= 300;
-  }
-
-  function save() {
-    edits[index] = editor.value;
-    editor.setCustomValidity('');
-    $('resetText').disabled = editor.value === pages[index].text;
-    const changed = pages.some((page, i) => !page.has_base || edits[i] !== page.text);
-    const insured = baseline?.fields?.insured?.value;
-    $('reviewHint').textContent = !changed && baseline
-      ? (insured ? 'Объект из текста PDF · ' + insured : 'Без правок сохраним исходный разбор PDF.')
-      : 'Проверьте суммы, даты, номера и названия перед подтверждением.';
-  }
-
-  function showPage(i) {
-    highlight(null);
-    noteLinks.clear();
-    index = i;
-    const page = pages[i];
-    $('reviewNumber').textContent = 'Страница ' + page.number + (pages.length > 1 ? ' · ' + (i + 1) + ' из ' + pages.length : '');
-    $('prevPage').hidden = $('nextPage').hidden = pages.length === 1;
-    $('prevPage').disabled = i === 0;
-    $('nextPage').disabled = i === pages.length - 1;
-    editor.value = edits[i];
-    editor.scrollTop = 0;
-    save();
-    const notes = page.notes || (page.suggestions || '').split('\n').map(text => text.trim())
-      .filter(Boolean).map(text => ({text, suggestion: true}));
-    const lines = notes.filter(note => note.suggestion);
-    const existing = notes.filter(note => !note.suggestion);
-    $('reviewWarning').textContent = page.warning || (!page.has_base
-      ? 'Текст распознан по изображению. Сверьте его с оригиналом.'
-      : lines.length ? '' : 'GigaChat не нашёл дополнительных пометок.');
-    $('reviewSuggestions').hidden = !notes.length;
-    $('notesHeading').textContent = lines.length ? 'Возможные пометки · GigaChat' : 'Записи в тексте';
-    $('notesHelp').textContent = 'Нажмите на запись, чтобы найти её на оригинале.'
-      + (lines.length ? ' Добавляйте только проверенные строки.' : '');
-    $('originalLines').replaceChildren();
-    if (lines.length && existing.length) {
-      const heading = document.createElement('h3');
-      heading.textContent = 'Уже в тексте';
-      $('originalLines').append(heading);
-    }
-    $('originalLines').append(...existing.map(noteButton));
-    $('suggestionLines').replaceChildren(...lines.map(note => {
-      const line = note.text;
-      const row = document.createElement('div');
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.disabled = added[i].has(line);
-      button.textContent = button.disabled ? 'Добавлено' : 'Добавить';
-      button.onclick = () => {
-        const next = editor.value.trimEnd() + '\n' + line;
-        if (next.length > editor.maxLength) {
-          $('reviewWarning').textContent = 'Сократите текст страницы до 30 000 символов.';
-          return;
-        }
-        added[i].add(line);
-        button.disabled = true;
-        button.textContent = 'Добавлено';
-        editor.value = next;
-        editor.focus();
-        editor.setSelectionRange(next.length - line.length, next.length);
-        editor.scrollTop = editor.scrollHeight;
-        save();
-      };
-      row.append(noteButton(note), button);
-      return row;
-    }));
-    $('reviewSuggestions').scrollTop = 0;
-    loadOriginal(page.number);
-  }
-
-  on('prevPage', 'click', () => showPage(index - 1));
-  on('nextPage', 'click', () => showPage(index + 1));
-  on('zoomIn', 'click', () => setZoom(zoom + 25));
-  on('zoomOut', 'click', () => setZoom(zoom - 25));
-  on('zoomFit', 'click', () => setZoom(100));
-  on('reviewText', 'input', save);
-  on('reviewText', 'click', () => {
-    const pos = editor.selectionStart;
-    const matches = [];
-    for (const note of noteLinks.keys()) {
-      if (note.suggestion && !added[index].has(note.text)) continue;
-      const offset = editor.value.lastIndexOf(note.text, pos);
-      if (offset >= 0 && pos <= offset + note.text.length) matches.push(note);
-    }
-    // For repeated identical entries only the individual list buttons are unambiguous.
-    matches.sort((a, b) => b.text.length - a.text.length);
-    highlight(matches[0]?.text !== matches[1]?.text ? matches[0] : null);
-  });
-  on('reviewPhoto', 'click', () => highlight(null));
-  on('resetText', 'click', () => {
-    edits[index] = pages[index].text;
-    added[index].clear();
-    showPage(index);
-  });
-  on('reviewForm', 'submit', event => {
-    if (event.submitter?.value !== 'accept') return;
-    const invalid = edits.findIndex(s => !s.trim() || s.trim().length > editor.maxLength);
-    if (invalid < 0) return;
-    event.preventDefault();
-    if (invalid !== index) showPage(invalid);
-    editor.setCustomValidity('Введите от 1 до 30 000 символов на странице.');
-    editor.reportValidity();
-  });
-  return new Promise(resolve => {
-    on('reviewDialog', 'close', () => {
-      const transcript = {};
-      pages.forEach((page, i) => {
-        if (!page.has_base || edits[i] !== page.text) transcript[page.number] = edits[i];
-      });
-      listeners.abort();
-      observer.disconnect();
-      highlight(null);
-      noteLinks.clear();
-      releaseImage();
-      $('originalLines').replaceChildren();
-      $('suggestionLines').replaceChildren();
-      editor.value = '';
-      $('reviewFile').textContent = $('reviewHint').textContent = $('reviewWarning').textContent = '';
-      resolve(dialog.returnValue === 'accept' ? transcript : null);
-    });
-    setZoom(100);
-    showPage(0);
-    dialog.showModal();
-  });
-}
-
 async function analyze(inputs) {
   if (busy || !inputs.length) return;
-  if (inputs.length > 2) return showError('Можно выбрать максимум два файла.');
+  if (inputs.length > MAX_POLICIES) return showError(`Можно выбрать максимум ${MAX_POLICIES} файла.`);
   $('uploadError').hidden = true;
-  if (inputs.length === 2) {
-    comparing = true;
-    slot = 0;
+
+  let targets;
+  if (inputs.length === 1) {
+    targets = [activeSlot];
+  } else {
+    const emptyIndices = slots.map((s, i) => (s ? -1 : i)).filter(i => i >= 0);
+    if (emptyIndices.length >= inputs.length) {
+      if (!slots[activeSlot]) {
+        const rest = emptyIndices.filter(i => i !== activeSlot);
+        targets = [activeSlot, ...rest].slice(0, inputs.length);
+      } else {
+        targets = emptyIndices.slice(0, inputs.length);
+      }
+    } else {
+      slots = Array(inputs.length).fill(null);
+      targets = inputs.map((_, i) => i);
+      activeSlot = 0;
+      recommendationKey = '';
+    }
   }
+
   setBusy(true);
   let failed = false;
   try {
-    for (const input of inputs) {
-      updatePicker();
-      showLoading(true, (comparing ? `Полис ${slot ? 'B' : 'A'} · ` : 'Разбираем ') + input.name);
+    for (let idx = 0; idx < inputs.length; idx++) {
+      const input = inputs[idx];
+      const target = targets[idx];
+      activeSlot = target;
+      renderSlots();
+      showLoading(true, (slots.length > 1 ? `${policyLabel(target)} · ` : 'Разбираем ') + input.name);
       let result;
       if (input.sample) {
         result = await fetchJson('/api/analyze/sample/' + encodeURIComponent(input.sample), {method:'POST'});
       } else {
         const form = new FormData();
         form.append('file', input);
-        const isPhoto = /\.(jpe?g|png)$/i.test(input.name);
-        if (isPhoto || handwriting?.checked) {
-          const label = $('analysisLoadingTitle').textContent;
-          $('analysisLoadingTitle').textContent = 'Распознаём текст · ' + input.name;
-          $('analysisLoadingText').textContent = isPhoto ? 'После распознавания откроется окно проверки.'
-            : 'Сначала разбираем текст PDF, затем ищем рукописные пометки на выбранных страницах…';
-          if (!isPhoto) form.append('pages', $('ocrPages').value.trim());
-          const draft = await requestTranscript(form);
-          const reviewed = await reviewTranscript(input, draft, isPhoto);
-          if (!reviewed) { failed = true; break; }
-          form.delete('pages');
-          if (Object.keys(reviewed).length) form.append('transcript', JSON.stringify(reviewed));
-          else result = draft.baseline;
-          $('analysisLoadingTitle').textContent = label;
-          $('analysisLoadingText').textContent = 'Извлекаем условия и подбираем сценарии…';
-        }
-        if (!result) result = await fetchJson('/api/analyze', {method:'POST', body:form});
+        result = await fetchJson('/api/analyze', {method:'POST', body:form});
       }
-      policies[slot] = result;
-      if (!comparing || inputs.length === 2 && slot === 0) policies[1] = null;
-      if (comparing && !policies[1 - slot]) slot = 1 - slot;
+      slots[target] = result;
+      recommendationKey = '';
+      const nextEmpty = slots.findIndex(s => !s);
+      if (nextEmpty >= 0) activeSlot = nextEmpty;
     }
   } catch (error) {
     failed = true;
     showError(error.message);
   } finally {
     showLoading(false);
-    $('analysisLoadingText').textContent = 'Извлекаем условия и подбираем сценарии…';
+    $('analysisLoadingText').textContent = 'Читаем страницы, извлекаем условия и подбираем сценарии GigaChat…';
     setBusy(false);
-    updatePicker();
+    renderSlots();
   }
-  if (policies[0] && (!comparing || policies[1])) {
-    showView(comparing ? 'both' : '0', !failed);
+  if (slots.every(Boolean)) {
+    showView(slots.length > 1 ? 'all' : '0', !failed);
   } else if (!failed) {
-    $('pairPicker').scrollIntoView({behavior:'smooth', block:'center'});
+    $('policyMenu').scrollIntoView({behavior:'smooth', block:'center'});
   }
 }
 
@@ -521,6 +312,7 @@ $('pdfInput').onchange = e => {
 };
 const dropZone = $('dropZone');
 dropZone.onkeydown = e => {
+  if (busy) return;
   if (['Enter', ' '].includes(e.key)) { e.preventDefault(); $('pdfInput').click(); }
 };
 dropZone.ondragover = e => { e.preventDefault(); dropZone.classList.add('dragover'); };
@@ -528,12 +320,9 @@ dropZone.ondragleave = () => dropZone.classList.remove('dragover');
 dropZone.ondrop = e => {
   e.preventDefault();
   dropZone.classList.remove('dragover');
+  if (busy) return;
   analyze(Array.from(e.dataTransfer.files));
 };
-
-function policyName(i) {
-  return `Полис ${i ? 'B' : 'A'} · ${policies[i].file_name}`;
-}
 
 function evidenceHtml(text) {
   return text ? `<details class="field-evidence"><summary>Фрагмент из полиса</summary><p>${escapeHtml(text)}</p></details>` : '';
@@ -544,16 +333,17 @@ const comparisonKeys = ['insurance_type', 'premium', 'insurance_sum', 'deductibl
   'insured', 'insurer', 'policyholder', 'policy_number'];
 
 function renderRows() {
+  const colsStyle = `--cols:${slots.length}`;
   const rows = comparisonKeys.map(key => {
-    const items = policies.map(p => p.fields[key]);
+    const items = slots.map(p => p.fields[key]);
     const normalized = items.map(item => asText(item?.value).trim().replace(/\s+/g,' ').toLowerCase());
-    const different = normalized[0] !== normalized[1];
+    const different = new Set(normalized).size > 1;
     if (!different && $('onlyDifferences').checked) return '';
     const cells = items.map((item, i) => {
-      const missing = policies[i].skipped_pages?.length ? 'Не найдено в проверенной части' : 'Не найдено в тексте';
-      return `<div class="policy-cell"><b>${i ? 'B' : 'A'}</b><div class="field-value">${escapeHtml(item ? asText(item.value) : missing)}</div>${evidenceHtml(item?.evidence)}</div>`;
+      const missing = slots[i].skipped_pages?.length ? 'Не найдено в проверенной части' : 'Не найдено в тексте';
+      return `<div class="policy-cell"><b>${i + 1}</b><div class="field-value">${escapeHtml(item ? asText(item.value) : missing)}</div>${evidenceHtml(item?.evidence)}</div>`;
     });
-    return `<article class="compare-row"><h4>${labels[key]}</h4><div class="two-columns">${cells.join('')}</div></article>`;
+    return `<article class="compare-row"><h4>${labels[key]}</h4><div class="compare-columns" style="${colsStyle}">${cells.join('')}</div></article>`;
   });
   $('comparisonRows').innerHTML = rows.join('') || '<p>Различий в извлечённых значениях нет.</p>';
 }
@@ -561,17 +351,17 @@ $('onlyDifferences').onchange = renderRows;
 
 async function getRecommendations() {
   const box = $('recommendationText');
-  const ids = policies.map(p => p.analysis_id);
+  const ids = slots.map(p => p.analysis_id);
   recommendationKey = ids.join('/');
   $('retryRecommendation').hidden = true;
   setBusy(true);
-  showActionPending(box, 'Сопоставляем условия обоих договоров…');
+  showActionPending(box, 'Сопоставляем условия полисов…');
   try {
     const data = await post('/api/compare', {analysis_ids: ids});
-    const advice = data.policies.map((p, i) => `<div><b>Полис ${i ? 'B' : 'A'}</b>
+    const advice = data.policies.map((p, i) => `<div><b>${policyLabel(i)}</b>
       <p>${escapeHtml(p.advice)}</p>${evidenceHtml(p.citations.join('\n\n'))}</div>`);
     box.innerHTML = `<p>${escapeHtml(data.summary)}</p>
-      <div class="two-columns advice">${advice.join('')}</div>
+      <div class="compare-columns advice" style="--cols:${slots.length}">${advice.join('')}</div>
       <p><b>Что уточнить</b> · ${escapeHtml(data.check)}</p>
       ${data.warnings.map(w => `<p class="ai-warning">${escapeHtml(w)}</p>`).join('')}`;
   } catch (error) {
@@ -585,10 +375,12 @@ async function getRecommendations() {
 $('retryRecommendation').onclick = getRecommendations;
 
 function renderComparison() {
-  $('pairNames').innerHTML = policies.map((p, i) => `<div><b>${escapeHtml(policyName(i))}</b>
+  const pairNames = $('pairNames');
+  pairNames.style.setProperty('--cols', String(slots.length));
+  pairNames.innerHTML = slots.map((p, i) => `<div><b>${escapeHtml(policyName(i))}</b>
     ${p.ai_warning ? `<p class="ai-warning">${escapeHtml(p.ai_warning)}</p>` : ''}</div>`).join('');
   renderRows();
-  if (policies.map(p => p.analysis_id).join('/') !== recommendationKey) getRecommendations();
+  if (slots.map(p => p.analysis_id).join('/') !== recommendationKey) getRecommendations();
 }
 
 function renderAnalysis(data) {
@@ -623,36 +415,49 @@ function renderAnalysis(data) {
 }
 
 function activeIndices() {
-  return view === 'both' ? [0, 1] : [Number(view)];
+  return view === 'all' ? slots.map((_, i) => i) : [Number(view)];
 }
+
+function renderViews() {
+  const container = $('views');
+  if (slots.length <= 1) {
+    container.innerHTML = '';
+    return;
+  }
+  const buttons = [`<button type="button" data-view="all" aria-pressed="${view === 'all'}">Сравнение</button>`];
+  slots.forEach((_, i) => {
+    const v = String(i);
+    buttons.push(`<button type="button" data-view="${v}" aria-pressed="${view === v}">${policyLabel(i)}</button>`);
+  });
+  container.innerHTML = buttons.join('');
+}
+
+$('views').addEventListener('click', e => {
+  const button = e.target.closest('button[data-view]');
+  if (button && !busy) showView(button.dataset.view);
+});
 
 function showView(next, scroll = true) {
   view = next;
-  const pair = view === 'both';
-  $('singleReport').hidden = $('qa').hidden = pair;
-  $('comparison').hidden = !pair;
-  $('views').hidden = !comparing;
-  $('addPolicy').hidden = comparing;
-  document.querySelectorAll('#views button').forEach(button => {
-    button.setAttribute('aria-pressed', String(button.dataset.view === view));
-  });
+  const multi = view === 'all';
+  $('singleReport').hidden = $('qa').hidden = multi;
+  $('comparison').hidden = !multi;
+  $('views').hidden = slots.length <= 1;
+  $('addPolicy').hidden = slots.length >= MAX_POLICIES;
+  renderViews();
   $('questionInput').value = '';
   $('answerResult').hidden = true;
   $('simulationResult').hidden = true;
   renderScenarios();
-  if (pair) renderComparison();
-  else renderAnalysis(policies[Number(view)]);
+  if (multi) renderComparison();
+  else renderAnalysis(slots[Number(view)]);
   reveal($('results'));
   if (scroll) $('results').scrollIntoView({behavior: 'smooth', block: 'start'});
 }
 
-document.querySelectorAll('#views button').forEach(button => {
-  button.onclick = () => showView(button.dataset.view);
-});
-
 function renderScenarios() {
-  $('simulationScope').textContent = view === 'both' ? 'Одно событие для обоих полисов' : policyName(Number(view));
-  $('runSimulation').textContent = view === 'both' ? 'Проверить оба полиса →' : 'Проверить сценарий →';
+  $('simulationScope').textContent = view === 'all' ? 'Одно событие для всех полисов' : policyName(Number(view));
+  $('runSimulation').textContent = view === 'all' ? 'Проверить все полисы →' : 'Проверить сценарий →';
   const seen = new Set();
   const group = (title, items) => {
     const chips = items.map(s => {
@@ -667,17 +472,17 @@ function renderScenarios() {
     return chips ? `<h4>${title}</h4>${chips}` : '';
   };
   const indices = activeIndices();
-  const common = view === 'both' && JSON.stringify(policies[0].presets) === JSON.stringify(policies[1].presets);
+  const firstPresets = JSON.stringify(slots[0]?.presets);
+  const common = view === 'all' && slots.every(s => JSON.stringify(s.presets) === firstPresets);
   const groups = indices.map(i => {
-    const {scenarios = [], presets = []} = policies[i];
+    const {scenarios = [], presets = []} = slots[i];
     const items = scenarios.filter(item => !presets.some(p => p.event === item.event));
-    const side = i ? 'B' : 'A';
-    const tailored = group(view === 'both' ? `Из полиса ${side}` : 'По вашему полису', items);
+    const tailored = group(view === 'all' ? `Из полиса ${i + 1}` : 'По вашему полису', items);
     if (common) return tailored;
-    const title = view === 'both' ? `Типовые события · полис ${side}` : 'Типовые события';
+    const title = view === 'all' ? `Типовые события · полис ${i + 1}` : 'Типовые события';
     return tailored + group(title, presets);
   });
-  if (common) groups.push(group('Типовые события для обоих полисов', policies[0].presets || []));
+  if (common) groups.push(group('Типовые события для всех полисов', slots[0].presets || []));
   $('scenarioChips').innerHTML = groups.join('');
   $('customEvent').value = '';
   chooseScenario($('scenarioChips').querySelector('button'));
@@ -715,7 +520,9 @@ $('runSimulation').onclick = async () => {
   setBusy(true);
   const indices = activeIndices();
   const box = $('simulationResult');
-  box.innerHTML = `<b>${escapeHtml(event)}</b><div class="${indices.length === 2 ? 'two-columns' : ''}">` +
+  const colsClass = indices.length > 1 ? `compare-columns` : '';
+  const colsStyle = indices.length > 1 ? ` style="--cols:${indices.length}"` : '';
+  box.innerHTML = `<b>${escapeHtml(event)}</b><div class="${colsClass}"${colsStyle}>` +
     indices.map(i => `<section><h4>${escapeHtml(policyName(i))}</h4><div id="outcome${i}">В очереди…</div></section>`).join('') + '</div>';
   reveal(box);
   box.scrollIntoView({behavior:'smooth', block:'nearest'});
@@ -725,7 +532,7 @@ $('runSimulation').onclick = async () => {
       const target = $('outcome' + i);
       showActionPending(target, 'Проверяем условия…');
       try {
-        const data = await post('/api/simulate', {analysis_id: policies[i].analysis_id, event});
+        const data = await post('/api/simulate', {analysis_id: slots[i].analysis_id, event});
         renderMarkdown(target, data.result);
       } catch (error) {
         target.textContent = 'Не удалось проверить сценарий. ' + error.message;
@@ -740,7 +547,7 @@ $('runSimulation').onclick = async () => {
 
 $('askForm').addEventListener('submit', async (event) => {
   event.preventDefault();
-  const currentAnalysisId = policies[Number(view)].analysis_id;
+  const currentAnalysisId = slots[Number(view)].analysis_id;
   const question = $('questionInput').value.trim(); if (!question) return;
   const box = $('answerResult');
   const submitButton = $('askForm').querySelector('button[type="submit"]');
@@ -784,4 +591,5 @@ async function loadStatus() {
   }
 }
 
+renderSlots();
 loadStatus();

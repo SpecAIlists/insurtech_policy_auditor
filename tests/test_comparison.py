@@ -34,13 +34,16 @@ def comparison(*ids):
     return api.post("/api/compare", json={"analysis_ids": ids})
 
 
-def answer(a="A1", b="B1"):
-    return json.dumps({
+def answer(a="A1", b="B1", c=None):
+    payload = {
         "summary": "Разные объекты.",
         "A": {"advice": "Для защиты автомобиля", "refs": [a]},
         "B": {"advice": "Для защиты ответственности", "refs": [b]},
         "check": "Проверьте лимиты.",
-    })
+    }
+    if c is not None:
+        payload["C"] = {"advice": "Для защиты здоровья", "refs": [c]}
+    return json.dumps(payload)
 
 
 def test_recommendations_have_independent_verified_sources(pair):
@@ -66,6 +69,26 @@ def test_rejects_bad_pairs_and_unknown_refs(pair):
     assert comparison("left", "right").status_code == 503
     main.ANALYSES["left"]["fields"] = {}
     assert comparison("left", "right").status_code == 503
+
+
+def test_three_policy_comparison_and_validation(pair):
+    third = policy("Медицинская помощь при травме.", 5)
+    third["skipped_pages"] = [4]
+    with patch.dict(main.ANALYSES, {"third": third}):
+        assert comparison("left", "right", "third", "left").status_code == 422
+        assert comparison("left", "right", "left").status_code == 422
+        pair.complete.assert_not_awaited()
+
+        pair.complete.return_value = answer(c="C99")
+        assert comparison("left", "right", "third").status_code == 503
+
+        pair.complete.return_value = answer(c="C1")
+        response = comparison("left", "right", "third")
+        assert response.status_code == 200
+        data = response.json()
+        assert len(data["policies"]) == 3
+        assert data["policies"][2]["citations"] == ["Стр. 5 · «Медицинская помощь при травме.»"]
+        assert any("страницы 4" in w for w in data["warnings"])
 
 
 @pytest.mark.parametrize("event", [p["event"] for p in default_scenario_items()] + ["ДТП", "угон", "Своя ситуация"])

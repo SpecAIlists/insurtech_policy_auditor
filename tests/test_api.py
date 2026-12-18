@@ -108,3 +108,19 @@ def test_analyze_returns_gigachat_generated_scenarios():
         response = client.post('/api/analyze', files={'file': ('dms.pdf', blob, 'application/pdf')})
     assert response.status_code == 200
     assert response.json()['scenarios'] == generated
+
+
+def test_handwriting_removed_and_only_pdf_accepted():
+    page = client.get('/').text
+    assert 'id="policyMenu"' in page
+    assert 'id="addPolicySlot"' in page
+    assert 'accept="application/pdf,.pdf"' in page
+    for forbidden in ('id="handwriting"', 'id="reviewDialog"', 'id="ocrPages"', 'JPG или PNG'):
+        assert forbidden not in page
+
+    assert client.post('/api/handwriting').status_code == 404
+    assert client.post('/api/handwriting/preview').status_code == 404
+
+    for ext, mime in (('jpg', 'image/jpeg'), ('png', 'image/png')):
+        res = client.post('/api/analyze', files={'file': (f'photo.{ext}', b'fake-image', mime)})
+        assert res.status_code == 400

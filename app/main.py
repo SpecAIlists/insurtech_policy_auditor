@@ -9,8 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -21,7 +21,6 @@ from app.config import BASE_DIR, get_settings
 from app.services.comparison import recommend
 from app.services.evaluation import run_metrics
 from app.services.gigachat import GigaChatClient, GigaChatError
-from app.services.handwriting import pdf_page, photo, prepare_pdf, reviewed_pages, transcribe_pages
 from app.services.pdf_parser import PDFParseError, read_pages
 from app.services.simulations import default_scenario_items
 from app.services.workflow import PolicyWorkflow
@@ -62,7 +61,7 @@ class SimulateRequest(BaseModel):
 
 
 class CompareRequest(BaseModel):
-    analysis_ids: tuple[str, str]
+    analysis_ids: list[str] = Field(min_length=2, max_length=3)
 
 
 class AskRequest(BaseModel):
@@ -92,23 +91,13 @@ async def document_error(request, exc):
     return JSONResponse(status_code=422, content={"detail": str(exc)})
 
 
-async def _run_analysis(data: bytes, file_name: str, reviewed=None) -> dict[str, Any]:
-    if data.startswith(b'%PDF'):
-        pages = await run_in_threadpool(read_pages, data, settings.max_pdf_pages, reviewed=reviewed)
-    else:
-        if not reviewed or set(reviewed) != {1}:
-            raise PDFParseError("Для фото сначала включите распознавание и проверьте текст.")
-        await run_in_threadpool(photo, data, render=False)
-        pages = [reviewed[1]]
-    return await _analyze_pages(pages, file_name, reviewed)
+async def _run_analysis(data: bytes, file_name: str) -> dict[str, Any]:
+    pages = await run_in_threadpool(read_pages, data, settings.max_pdf_pages)
+    return await _analyze_pages(pages, file_name)
 
 
-async def _analyze_pages(pages: list[str], file_name: str, reviewed=None) -> dict[str, Any]:
+async def _analyze_pages(pages: list[str], file_name: str) -> dict[str, Any]:
     result = await workflow.analyze(pages, file_name)
-    if reviewed:
-        note = ("На стр. " + ", ".join(map(str, sorted(reviewed)))
-                + " использована подтверждённая расшифровка. Сверяйте цитаты с оригиналом.")
-        result["ai_warning"] = " ".join(filter(None, (result.get("ai_warning"), note)))
     analysis_id = str(uuid.uuid4())
     result.update({
         "analysis_id": analysis_id,
@@ -210,47 +199,21 @@ async def analyze_sample(sample_id: str):
 
 async def _upload(file: UploadFile) -> bytes:
     name = (file.filename or '').lower()
-    if not name.endswith(('.pdf', '.jpg', '.jpeg', '.png')):
-        raise HTTPException(status_code=400, detail='Загрузите PDF, JPG или PNG.')
+    if not name.endswith('.pdf'):
+        raise HTTPException(status_code=400, detail='Загрузите файл в формате PDF.')
     max_bytes = settings.upload_max_mb * 1024 * 1024
     data = await file.read(max_bytes + 1)
     if len(data) > max_bytes:
         raise HTTPException(status_code=413, detail=f'Размер файла превышает {settings.upload_max_mb} МБ.')
-    if name.endswith('.pdf') != data.startswith(b'%PDF'):
-        raise HTTPException(status_code=400, detail='Содержимое файла не соответствует формату.')
+    if not data.startswith(b'%PDF'):
+        raise HTTPException(status_code=400, detail='Содержимое файла не соответствует формату PDF.')
     return data
 
 
-@app.post('/api/handwriting')
-async def handwriting(file: UploadFile = File(...), pages: str = Form("", max_length=600)):
-    data = await _upload(file)
-    numbers, source, baseline = [1], [], None
-    if data.startswith(b'%PDF'):
-        numbers, source = await run_in_threadpool(prepare_pdf, data, pages, settings.max_pdf_pages)
-        if all(source[n - 1] for n in numbers):
-            try:
-                baseline = await _analyze_pages(source, file.filename)
-            except (GigaChatError, httpx.RequestError):
-                # The user can still check the draft and retry analysis after editing.
-                logger.warning("Initial text analysis unavailable during review")
-    draft = await transcribe_pages(workflow.gigachat, data, numbers, source, settings.max_pdf_pages)
-    return {"pages": draft, "baseline": baseline}
-
-
-@app.post('/api/handwriting/preview')
-async def preview_page(file: UploadFile = File(...), page: int = Form(..., ge=1)):
-    data = await _upload(file)
-    if not data.startswith(b'%PDF'):
-        raise PDFParseError("Для просмотра страницы нужен PDF.")
-    image = await run_in_threadpool(pdf_page, data, settings.max_pdf_pages, page)
-    return Response(content=image, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
-
-
 @app.post('/api/analyze')
-async def analyze_upload(file: UploadFile = File(...), transcript: str | None = Form(None)):
+async def analyze_upload(file: UploadFile = File(...)):
     data = await _upload(file)
-    reviewed = reviewed_pages(transcript, settings.max_pdf_pages)
-    return await _run_analysis(data, file.filename, reviewed)
+    return await _run_analysis(data, file.filename)
 
 
 def _get_analysis(analysis_id: str):
@@ -262,10 +225,14 @@ def _get_analysis(analysis_id: str):
 
 @app.post('/api/compare')
 async def compare(payload: CompareRequest):
-    left, right = map(_get_analysis, payload.analysis_ids)
-    if left['pages'] == right['pages']:
-        raise HTTPException(status_code=422, detail='Текст полисов совпадает. Выберите другой документ.')
-    return await recommend(left, right, workflow.gigachat)
+    analyses = [_get_analysis(aid) for aid in payload.analysis_ids]
+    seen_pages = set()
+    for analysis in analyses:
+        key = tuple(analysis['pages'])
+        if key in seen_pages:
+            raise HTTPException(status_code=422, detail='Текст полисов совпадает. Выберите другой документ.')
+        seen_pages.add(key)
+    return await recommend(analyses, workflow.gigachat)
 
 
 @app.post('/api/simulate')

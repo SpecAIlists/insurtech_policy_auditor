@@ -3,7 +3,7 @@ import json
 import unittest
 from unittest.mock import AsyncMock
 
-from app.services.extractor import extract_policy_fields
+from app.services.extractor import _claim_vehicle, extract_policy_fields
 from app.services.gigachat import GigaChatError
 
 
@@ -77,3 +77,14 @@ class EvidenceTests(unittest.TestCase):
         client.complete.side_effect = respond
         fields = asyncio.run(extract_policy_fields(["", "Другое. " * 480 + quote], client))
         self.assertEqual(fields["exclusions"]["citations"][0]["pages"], [2])
+
+    def test_claim_vehicle_requires_unambiguous_label_and_keeps_model_verbatim(self):
+        text = ("Сообщаю о повреждении/хищении ТС (ДО)\nHyundai Solaris VIN XTA2106\n"
+                "(марка, модель автомобиля)\nВторой участник BMW")
+        self.assertEqual(
+            _claim_vehicle(["", text], []),
+            [{"value": "Hyundai Solaris", "quote": "Hyundai Solaris VIN XTA2106", "pages": [2]}],
+        )
+        self.assertFalse(_claim_vehicle([text, text.replace("Hyundai", "Other")], []))
+        self.assertFalse(_claim_vehicle([text], [1]))
+        self.assertFalse(_claim_vehicle([text.split("\n", 1)[1]], []))

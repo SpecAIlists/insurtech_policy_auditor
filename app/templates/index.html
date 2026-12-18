@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <title>{{ app_name }}</title>
-  <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}?v=20261214-5">
+  <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}?v=20261218-1">
 </head>
 <body>
   <header class="topbar">
@@ -26,7 +26,7 @@
       <div class="hero-copy">
         <div class="eyebrow"><span class="eyebrow-line"></span> ЦИФРОВОЙ АУДИТОР СТРАХОВЫХ ДОГОВОРОВ</div>
         <h1>Поймите свой полис.<br><em>До того, как он понадобится.</em></h1>
-        <p>Разберите один полис или сравните два. Проверьте стоимость, покрытие и исключения, а затем узнайте, как каждый договор описывает ваш случай.</p>
+        <p>Разберите один полис или сравните до трёх договоров. Проверьте стоимость, покрытие и исключения, а затем узнайте, как каждый полис описывает ваш случай.</p>
       </div>
       <div class="hero-art" aria-hidden="true">
         <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
@@ -39,46 +39,34 @@
     <section class="workspace-grid">
       <div class="main-column">
         <section class="panel intake-panel" id="start">
-          {% set can_transcribe = 'handwriting' in (request.app.routes | map(attribute='name')) %}
           <div class="section-heading">
             <div><div class="step-label">ШАГ 01</div><h2>Начните с документа</h2></div>
-            <span class="quiet-note">PDF{% if can_transcribe %}, JPG или PNG{% endif %} · до {{ upload_limit }} МБ · до {{ pages_limit }} страниц</span>
+            <span class="quiet-note">PDF · до {{ upload_limit }} МБ · до {{ pages_limit }} страниц · до 3 полисов</span>
           </div>
-          <div class="switcher" role="group" aria-label="Режим разбора">
-            <button type="button" id="singleMode" aria-pressed="true">Один полис</button>
-            <button type="button" id="compareMode" aria-pressed="false">Сравнить два полиса</button>
-          </div>
-          <div id="pairPicker" hidden>
-            <div class="two-columns" id="slots">
-              {% for side in ['A', 'B'] %}
-              <button type="button" class="policy-slot" aria-pressed="false">
-                <b>Полис {{ side }}</b><span>Выберите PDF или пример</span>
+          <div class="policy-menu" id="policyMenu">
+            <div class="policy-slots" id="slots" role="group" aria-label="Полисы для загрузки">
+              <div class="policy-slot-item" data-slot="0">
+                <button type="button" class="policy-slot" data-slot="0" aria-pressed="true">
+                  <span class="policy-slot-head"><b>Полис 1</b></span>
+                  <span class="policy-slot-file">Выберите PDF или пример</span>
+                </button>
+              </div>
+              <button type="button" id="addPolicySlot" class="add-slot-button" aria-label="Добавить ещё полис (до 3)">
+                <span class="add-slot-plus" aria-hidden="true">+</span>
+                <span>Добавить полис</span>
               </button>
-              {% endfor %}
             </div>
             <p class="micro-hint" id="slotHint"></p>
           </div>
-          {% if can_transcribe %}
-          <div class="handwriting-options">
-            <label class="difference-filter"><input type="checkbox" id="handwriting" data-url="{{ url_for('handwriting').path }}"> Распознать рукописный текст в PDF</label>
-            <div id="handwritingOptions" hidden>
-              <label for="ocrPages">Страницы с пометками</label>
-              <input id="ocrPages" type="text" maxlength="600" placeholder="Например, 1, 3-5">
-              <p>Сначала разберём текст PDF, затем отправим изображения выбранных страниц в GigaChat. Вы сможете сверить пометки с оригиналом и выбрать, что добавить. Оставьте поле пустым для всего PDF. Для двух PDF применится один диапазон.</p>
-            </div>
-          </div>
-          {% else %}
-          <p class="ai-warning">Сервер не поддерживает распознавание рукописного текста. Перезапустите приложение после обновления. Обычный разбор PDF доступен.</p>
-          {% endif %}
           <label class="upload-zone" id="dropZone" for="pdfInput" tabindex="0" role="button">
-            <input id="pdfInput" type="file" accept="application/pdf,.pdf{% if can_transcribe %},image/jpeg,image/png{% endif %}" multiple hidden>
+            <input id="pdfInput" type="file" accept="application/pdf,.pdf" multiple hidden>
             <span class="upload-icon">
               <svg class="upload-arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 16.5v2A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-2"/></svg>
               <span class="upload-spinner" aria-hidden="true"></span>
             </span>
-            <strong>Перетащите сюда один или два файла</strong>
+            <strong>Перетащите сюда до 3 PDF-файлов</strong>
             <span>или <u>выберите на устройстве</u></span>
-            <small>GigaChat получает текст PDF.{% if can_transcribe %} Фото JPG и PNG отправляются целиком для распознавания.{% endif %}</small>
+            <small>GigaChat получает только извлечённый текст PDF.</small>
           </label>
           <div id="uploadError" role="alert" class="ai-warning" hidden></div>
           <div class="loading-line loading-card" id="analysisLoading" role="status" aria-live="polite" hidden>
@@ -106,17 +94,13 @@
 
         <section class="results" id="results" hidden aria-live="polite">
           <nav class="result-tools" aria-label="Действия с полисом">
-            <div class="switcher" id="views" hidden>
-              <button type="button" data-view="both">Сравнение</button>
-              <button type="button" data-view="0">Полис A</button>
-              <button type="button" data-view="1">Полис B</button>
-            </div>
-            <button type="button" id="addPolicy" class="secondary-button">+ Сравнить с другим полисом</button>
+            <div class="switcher" id="views" hidden></div>
+            <button type="button" id="addPolicy" class="secondary-button">+ Добавить полис</button>
             <a href="#simulation">Что если… ↓</a>
           </nav>
           <section class="panel comparison-panel" id="comparison" hidden>
             <div class="section-heading compact"><div><div class="step-label">СРАВНЕНИЕ</div><h2>Чем отличаются полисы</h2></div></div>
-            <div id="pairNames" class="two-columns"></div>
+            <div id="pairNames" class="compare-columns"></div>
             <section class="recommendations">
               <h3>Рекомендации GigaChat</h3>
               <div id="recommendationText" role="status"></div>
@@ -194,60 +178,6 @@
     </section>
     <footer><span>полис<span class="footer-dot">.</span>понятно</span><span>Учебный прототип · Версия {{ request.app.version }}</span><a href="#start">Наверх ↑</a></footer>
   </main>
-  <dialog id="reviewDialog" aria-labelledby="reviewTitle">
-    <form method="dialog" id="reviewForm">
-      <div class="review-bar review-heading">
-        <div>
-          <h2 id="reviewTitle">Сверьте текст с оригиналом</h2>
-          <div id="reviewFile"></div>
-        </div>
-        <div class="review-tools">
-          <button type="button" id="prevPage" aria-label="Предыдущая выбранная страница">←</button>
-          <span id="reviewNumber" aria-live="polite"></span>
-          <button type="button" id="nextPage" aria-label="Следующая выбранная страница">→</button>
-        </div>
-      </div>
-      <div id="reviewBody">
-        <div class="review-pane">
-          <div class="review-bar">
-            <strong>Оригинал</strong>
-            <div class="review-tools">
-              <button type="button" id="zoomOut" aria-label="Уменьшить">−</button>
-              <button type="button" id="zoomFit" title="По ширине страницы">100%</button>
-              <button type="button" id="zoomIn" aria-label="Увеличить">+</button>
-            </div>
-          </div>
-          <div id="reviewOriginal" tabindex="0">
-            <div id="previewStatus" role="status"></div>
-            <div id="reviewCanvas">
-              <img id="reviewPhoto" alt="Оригинал страницы" hidden>
-              <div id="noteHighlight" aria-hidden="true" hidden></div>
-            </div>
-          </div>
-          <div id="positionHint" role="status"></div>
-        </div>
-        <div id="reviewPages" class="review-pane">
-          <div class="review-bar">
-            <label for="reviewText">Текст для анализа</label>
-            <button type="button" id="resetText">Вернуть исходный</button>
-          </div>
-          <textarea class="custom-event" id="reviewText" maxlength="30000" spellcheck="false"></textarea>
-          <div id="reviewWarning" role="status"></div>
-          <div id="reviewSuggestions" hidden>
-            <strong id="notesHeading">Пометки</strong>
-            <div id="notesHelp"></div>
-            <div id="suggestionLines"></div>
-            <div id="originalLines"></div>
-          </div>
-        </div>
-      </div>
-      <div class="review-actions">
-        <span id="reviewHint"></span>
-        <button class="primary-button" value="accept">Подтвердить и разобрать</button>
-        <button class="secondary-button" value="cancel" formnovalidate>Отмена</button>
-      </div>
-    </form>
-  </dialog>
-  <script src="{{ url_for('static', path='/app.js') }}?v=20261214-5" defer></script>
+  <script src="{{ url_for('static', path='/app.js') }}?v=20261218-1" defer></script>
 </body>
 </html>
