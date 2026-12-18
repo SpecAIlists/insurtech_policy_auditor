@@ -5,7 +5,7 @@ from typing import Any, TypedDict
 
 import httpx
 
-from app.services.auditor import CHECKLIST, build_gap_audit
+from app.services.auditor import CHECKLIST, audit_policy_gaps, build_gap_audit, merge_coverage_gaps
 from app.services.extractor import FIELD_LABELS, InvalidEvidence, cite, extract_policy_fields, parse_json, select_evidence
 from app.services.gigachat import FragmentFiltered, GigaChatClient, GigaChatError
 from app.services.rag import KnowledgeBase
@@ -21,6 +21,7 @@ class PolicyState(TypedDict, total=False):
     skipped: list[int]
     pages: list[str]
     fields: dict[str, Any]
+    product: str | None
     sources: list[dict[str, Any]]
     audit: dict[str, Any]
     narrative: str
@@ -53,9 +54,46 @@ class PolicyWorkflow:
             if not (fields.get(key) and fields[key].get("value"))
         ][:4]
         parts.extend(missing_labels)
+        parts.append("покрытие риски исключения лимиты франшиза пробелы")
         query = " ".join(parts).strip() or hint[:250]
-        sources = self.knowledge.search(query, top_k=3, product=product, max_chars=2200)
-        return {"sources": sources, "audit": build_gap_audit(fields, sources, product=product)}
+        sources = self.knowledge.search(query, top_k=4, product=product, max_chars=2600)
+        return {
+            "sources": sources,
+            "product": product,
+            "audit": build_gap_audit(fields, sources, product=product),
+        }
+
+    async def _audit_node(self, state):
+        fields = state["fields"]
+        hint = state["pages"][0][:600] if state.get("pages") else ""
+        sources = state.get("sources") or []
+        product = state.get("product")
+        coverage_gaps = await audit_policy_gaps(
+            fields,
+            sources,
+            self.gigachat,
+            product=product,
+            hint=hint,
+        )
+        audit = merge_coverage_gaps(state["audit"], coverage_gaps)
+        return {"audit": audit}
+
+    def _empty_node(self, state):
+        fields = state.get("fields") or {}
+        hint = state["pages"][0][:600] if state.get("pages") else ""
+        product = _detect_product(fields, hint)
+        return {
+            "product": product,
+            "sources": [],
+            "audit": build_gap_audit(fields, [], product=product),
+            "narrative": "В этом документе модель не нашла подтверждённых условий полиса. Проверьте тип документа и качество страниц.",
+            "scenarios": default_scenario_items(fields, hint),
+        }
+
+    @staticmethod
+    def _route_after_extract(state) -> str:
+        fields = state.get("fields") or {}
+        return "has_fields" if any(fields.values()) else "empty"
 
     async def _explain_node(self, state):
         fields = state["fields"]
@@ -108,12 +146,24 @@ class PolicyWorkflow:
         except ImportError:
             return None
         graph = StateGraph(PolicyState)
-        for name, node in (("extract", self._extract_node), ("retrieve", self._retrieve_node), ("explain", self._explain_node)):
+        for name, node in (
+            ("extract", self._extract_node),
+            ("retrieve", self._retrieve_node),
+            ("audit", self._audit_node),
+            ("explain", self._explain_node),
+            ("empty", self._empty_node),
+        ):
             graph.add_node(name, node)
         graph.set_entry_point("extract")
-        graph.add_edge("extract", "retrieve")
-        graph.add_edge("retrieve", "explain")
+        graph.add_conditional_edges(
+            "extract",
+            self._route_after_extract,
+            {"has_fields": "retrieve", "empty": "empty"},
+        )
+        graph.add_edge("retrieve", "audit")
+        graph.add_edge("audit", "explain")
         graph.add_edge("explain", END)
+        graph.add_edge("empty", END)
         return graph.compile()
 
     async def analyze(self, pages, file_name):
@@ -122,8 +172,12 @@ class PolicyWorkflow:
             state = await self.graph.ainvoke(state)
         else:
             state.update(await self._extract_node(state))
-            state.update(self._retrieve_node(state))
-            state.update(await self._explain_node(state))
+            if self._route_after_extract(state) == "has_fields":
+                state.update(self._retrieve_node(state))
+                state.update(await self._audit_node(state))
+                state.update(await self._explain_node(state))
+            else:
+                state.update(self._empty_node(state))
         skipped = state.get("skipped", [])
         warning = state.get("warning", "")
         if skipped:

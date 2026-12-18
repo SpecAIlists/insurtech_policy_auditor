@@ -36,6 +36,8 @@ class Settings:
         self.model_timeout_seconds = float(os.getenv('MODEL_TIMEOUT_SECONDS', '45'))
         self.gigachat_probe_timeout_seconds = float(os.getenv('GIGACHAT_PROBE_TIMEOUT_SECONDS', '10'))
         self.gigachat_trust_env = os.getenv('GIGACHAT_TRUST_ENV', 'false').lower() in {'1', 'true', 'yes'}
+        self.gigachat_embeddings_model = os.getenv('GIGACHAT_EMBEDDINGS_MODEL', 'Embeddings').strip()
+        self.rag_use_gigachat_embeddings = os.getenv('RAG_USE_GIGACHAT_EMBEDDINGS', 'false').lower() in {'1', 'true', 'yes'}
 
 
 @lru_cache(maxsize=1)

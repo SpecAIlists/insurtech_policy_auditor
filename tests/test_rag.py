@@ -161,3 +161,49 @@ def test_workflow_uses_bounded_product_context_for_ask_and_explain_only():
     assert sim_res["status"] == "предварительно покрывается"
     sim_prompt = [p for p in prompts if "ЦИТАТЫ:" in p][0]
     assert "Справочный контекст" not in sim_prompt
+
+
+def test_synonym_retrieval_matches_insurance_terms():
+    kb = KnowledgeBase()
+    accident_hits = kb.search("авария оформление", top_k=3, product="osago")
+    assert accident_hits
+    assert any("дтп" in hit["text"].lower() for hit in accident_hits)
+
+    theft_hits = kb.search("похищение авто", top_k=3, product="kasko")
+    assert theft_hits
+    assert any("хищен" in hit["text"].lower() or "угон" in hit["text"].lower() for hit in theft_hits)
+
+    payout_hits = kb.search("компенсация СТОА", top_k=3, product="osago")
+    assert payout_hits
+    assert any("возмещен" in hit["text"].lower() or "выплат" in hit["text"].lower() or "ремонт" in hit["text"].lower() for hit in payout_hits)
+
+
+def test_gigachat_embed_parses_vectors_and_raises_on_error():
+    from unittest.mock import patch
+    import pytest
+    from app.services.gigachat import GigaChatClient, GigaChatError
+
+    client = GigaChatClient()
+    client._access_token = "tok"
+    client._token_expires_at = 9_999_999_999.0
+
+    ok_resp = MagicMock(is_error=False)
+    ok_resp.json.return_value = {
+        "data": [
+            {"index": 1, "embedding": [0.2, 0.3]},
+            {"index": 0, "embedding": [0.1, 0.4]},
+        ]
+    }
+    mock_http = AsyncMock()
+    mock_http.__aenter__.return_value = mock_http
+    mock_http.post.return_value = ok_resp
+
+    with patch.object(client, "_create_http_client", return_value=mock_http):
+        vecs = asyncio.run(client.embed(["раз", "два"]))
+    assert vecs == [[0.1, 0.4], [0.2, 0.3]]
+
+    err_resp = MagicMock(is_error=True, status_code=401)
+    mock_http.post.return_value = err_resp
+    with patch.object(client, "_create_http_client", return_value=mock_http):
+        with pytest.raises(GigaChatError):
+            asyncio.run(client.embed(["раз"]))

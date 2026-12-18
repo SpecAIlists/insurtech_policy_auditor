@@ -394,6 +394,23 @@ function renderAnalysis(data) {
   renderMarkdown($('narrative'), data.narrative || 'Не удалось подготовить сводку.');
 
   const fields = data.fields || {};
+  const exclField = fields.exclusions;
+  const exclPanel = $('exclusionsPanel');
+  const exclList = $('exclusionsList');
+  if (exclField && (exclField.citations?.length || exclField.value)) {
+    const items = exclField.citations?.length
+      ? exclField.citations.map(c => ({pages: c.pages || [], text: c.value || c.quote || ''})).filter(x => x.text)
+      : [{pages: [], text: asText(exclField.value)}];
+    exclList.innerHTML = items.map(item => {
+      const pageBadge = item.pages.length ? `<span class="exclusion-page">Стр. ${escapeHtml(item.pages.join(', '))}</span>` : '';
+      return `<div class="exclusion-item">${pageBadge}<p>${escapeHtml(item.text)}</p></div>`;
+    }).join('');
+    exclPanel.hidden = items.length === 0;
+  } else {
+    exclList.innerHTML = '';
+    exclPanel.hidden = true;
+  }
+
   const keys = Object.keys(labels);
   const found = keys.filter(k => fields[k] && fields[k].value);
   $('fieldCounter').textContent = `${found.length} / ${keys.length}`;
@@ -412,6 +429,45 @@ function renderAnalysis(data) {
   $('auditNote').textContent = audit.note || '';
   const gaps = audit.gaps || [];
   $('gapsList').innerHTML = gaps.length ? gaps.map(gap => `<div class="gap-item"><span class="gap-dot"></span><div><b>${escapeHtml(gap.label)}</b><p>${escapeHtml(gap.why)} ${escapeHtml(gap.recommendation || '')}</p></div><span class="severity">${escapeHtml(gap.severity || 'проверить')}</span></div>`).join('') : '<div class="audit-footnote">По контрольному списку незаполненных блоков не обнаружено. Всё равно проверьте приложения и полные правила.</div>';
+
+  const coverageGaps = audit.coverage_gaps || [];
+  const coverageBlock = $('coverageGapsBlock');
+  const coverageList = $('coverageGapsList');
+  if (coverageGaps.length) {
+    coverageList.innerHTML = coverageGaps.map(gap => {
+      const safeUrl = /^https?:\/\//i.test(gap.source_url || '') ? gap.source_url : '';
+      const sourceMeta = gap.source
+        ? `<div class="gap-source">Источник: ${safeUrl ? `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(gap.source)}</a>` : escapeHtml(gap.source)}</div>`
+        : '';
+      return `<div class="gap-item coverage-gap-item"><span class="gap-dot"></span><div><b>${escapeHtml(gap.title)}</b><p>${escapeHtml(gap.why)} ${escapeHtml(gap.recommendation || '')}</p>${sourceMeta}</div><span class="severity">${escapeHtml(gap.severity || 'проверить')}</span></div>`;
+    }).join('');
+    coverageBlock.hidden = false;
+  } else {
+    coverageList.innerHTML = '';
+    coverageBlock.hidden = true;
+  }
+
+  const auditSources = audit.sources || [];
+  const sourcesBlock = $('auditSourcesBlock');
+  if (auditSources.length) {
+    const seen = new Set();
+    const links = auditSources.filter(s => {
+      const key = `${s.source || ''}|${s.url || ''}`;
+      if (!s.source || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).map(s => {
+      const safeUrl = /^https?:\/\//i.test(s.url || '') ? s.url : '';
+      return safeUrl
+        ? `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.source)}</a>`
+        : `<span>${escapeHtml(s.source)}</span>`;
+    });
+    sourcesBlock.innerHTML = `<b>База публичных правил:</b> ${links.join(' · ')}`;
+    sourcesBlock.hidden = false;
+  } else {
+    sourcesBlock.innerHTML = '';
+    sourcesBlock.hidden = true;
+  }
 }
 
 function activeIndices() {
@@ -538,6 +594,58 @@ $('runSimulation').onclick = async () => {
         target.textContent = 'Не удалось проверить сценарий. ' + error.message;
       } finally {
         target.classList.remove('is-pending');
+      }
+    }
+  } finally {
+    setBusy(false);
+  }
+};
+
+function statusBadgeClass(status) {
+  const s = String(status || '').toLowerCase();
+  if (s.includes('предварительно')) return 'status-covered';
+  if (s.includes('не покрывается')) return 'status-excluded';
+  return 'status-uncertain';
+}
+
+$('runAllScenarios').onclick = async () => {
+  const chips = Array.from($('scenarioChips').querySelectorAll('.scenario-chip')).slice(0, 5);
+  if (!chips.length) return;
+  const indices = activeIndices();
+  const box = $('simulationResult');
+  setBusy(true);
+  box.innerHTML = `<b>Пакетная проверка ${chips.length} событий</b><div class="batch-results">` +
+    chips.map((chip, idx) => {
+      const title = chip.querySelector('.scenario-chip-title')?.textContent || `Событие ${idx + 1}`;
+      return `<article class="batch-item">
+        <div class="batch-item-head"><b>${escapeHtml(title)}</b><span class="batch-event">${escapeHtml(chip.dataset.event)}</span></div>
+        <div class="batch-outcomes">${indices.map(i => `<div class="batch-outcome" id="batch-${idx}-${i}"><span class="batch-policy">${escapeHtml(policyLabel(i))}</span><span class="status-pill status-pending">В очереди…</span></div>`).join('')}</div>
+      </article>`;
+    }).join('') + '</div>';
+  reveal(box);
+  box.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+  try {
+    for (let idx = 0; idx < chips.length; idx++) {
+      const event = chips[idx].dataset.event;
+      for (const i of indices) {
+        const cell = $(`batch-${idx}-${i}`);
+        if (cell) {
+          cell.innerHTML = `<span class="batch-policy">${escapeHtml(policyLabel(i))}</span><span class="status-pill status-pending"><span class="inline-spinner" aria-hidden="true"></span>Проверяем…</span>`;
+        }
+        try {
+          const data = await post('/api/simulate', {analysis_id: slots[i].analysis_id, event});
+          const status = data.status || 'недостаточно данных';
+          if (cell) {
+            cell.innerHTML = `<span class="batch-policy">${escapeHtml(policyLabel(i))}</span>
+              <span class="status-pill ${statusBadgeClass(status)}">${escapeHtml(status)}</span>
+              <details class="batch-details"><summary>Подробности и цитаты</summary><div class="batch-markdown"></div></details>`;
+            renderMarkdown(cell.querySelector('.batch-markdown'), data.result || '');
+          }
+        } catch (error) {
+          if (cell) {
+            cell.innerHTML = `<span class="batch-policy">${escapeHtml(policyLabel(i))}</span><span class="status-pill status-excluded">Ошибка</span><p class="ai-warning">${escapeHtml(error.message)}</p>`;
+          }
+        }
       }
     }
   } finally {
