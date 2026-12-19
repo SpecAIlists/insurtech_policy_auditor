@@ -15,7 +15,7 @@ def test_health_and_metrics_endpoints():
         assert client.get('/api/metrics').status_code == 503
 
 
-def test_sample_and_upload_read_identical_pdf():
+def test_sample_uses_offline_mocks_while_upload_uses_gigachat():
     from app.config import BASE_DIR
     seen = []
     number = "DEMO-KASKO-2026-002"
@@ -26,18 +26,25 @@ def test_sample_and_upload_read_identical_pdf():
             return json.dumps({"items": [{"key": "policy_number", "value": number, "quote": number}]})
         return "Пояснение"
 
+    with patch.object(workflow, "gigachat", configured=False):
+        sample_res = client.post('/api/analyze/sample/kasko-demo')
+    assert sample_res.status_code == 200
+    sample_data = sample_res.json()
+    assert sample_data['is_mock'] is True
+    assert sample_data['fields']['policy_number']['value'] == number
+    assert 'pages' not in sample_data
+    assert 'policy_text' not in sample_data
+
     model = AsyncMock()
     model.complete.side_effect = complete
     with patch.object(workflow, "gigachat", model):
-        first = client.post('/api/analyze/sample/kasko-demo')
         blob = (BASE_DIR / 'data/samples/kasko-demo.pdf').read_bytes()
-        second = client.post('/api/analyze', files={'file': ('my-policy.pdf', blob, 'application/pdf')})
-    assert first.status_code == second.status_code == 200
-    assert first.json()['fields'] == second.json()['fields']
-    assert seen[0] == seen[1]
-    assert second.json()['fields']['policy_number']['value'] == number
-    assert 'pages' not in second.json()
-    assert 'policy_text' not in second.json()
+        upload_res = client.post('/api/analyze', files={'file': ('my-policy.pdf', blob, 'application/pdf')})
+    assert upload_res.status_code == 200
+    assert len(seen) >= 1
+    assert upload_res.json()['fields']['policy_number']['value'] == number
+    assert 'pages' not in upload_res.json()
+    assert 'policy_text' not in upload_res.json()
 
 
 def test_sample_download_is_pdf():
@@ -124,3 +131,15 @@ def test_handwriting_removed_and_only_pdf_accepted():
     for ext, mime in (('jpg', 'image/jpeg'), ('png', 'image/png')):
         res = client.post('/api/analyze', files={'file': (f'photo.{ext}', b'fake-image', mime)})
         assert res.status_code == 400
+
+
+def test_exclusions_panel_has_desktop_padding_and_box_shadow_outline():
+    from app.config import BASE_DIR
+
+    page = client.get('/').text
+    assert 'style.css?v=20261218-5' in page
+    assert 'app.js?v=20261218-5' in page
+
+    css = (BASE_DIR / 'app/static/style.css').read_text(encoding='utf-8')
+    assert '.summary-panel, .exclusions-panel, .fields-panel, .audit-panel, .simulation-panel, .qa-panel { padding: 28px 32px; }' in css
+    assert 'box-shadow: inset 4px 0 0 #c9722d' in css

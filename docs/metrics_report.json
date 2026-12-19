@@ -1,0 +1,639 @@
+{
+  "generated_at": "2026-12-18T16:52:35.006201+00:00",
+  "total_evaluation_duration_sec": 454.37,
+  "model": "GigaChat-3-Pro",
+  "summary": {
+    "all_targets_passed": false,
+    "exclusions_precision": {
+      "measured": 1.0,
+      "target": ">= 0.85",
+      "passed": true,
+      "notes": "4/4 exclusion citations matched ground truth across 4 PDFs; recall=0.6154"
+    },
+    "simulation_agreement": {
+      "measured": 0.9444,
+      "kasko_core_5": 1.0,
+      "target": ">= 0.80",
+      "passed": true,
+      "notes": "17/18 scenarios matched labeled statuses (kasko core 5/5=1.0)"
+    },
+    "ablation_audit_completeness_gain": {
+      "measured_completeness_gain_pp": 68.2,
+      "measured_relative_gap_gain_percent": 214.3,
+      "target": ">= +30%",
+      "passed": true,
+      "notes": "Baseline recall 0.3182 -> Full Auditor recall 1.0 (+68.2 pp / +214.3% gaps detected)"
+    },
+    "selftest_and_demo": {
+      "measured": "FAIL",
+      "target": "own + public policies; what-if demo",
+      "passed": false,
+      "notes": "pytest unit/integration: rc=0; live_unseen_policy: rc=1; 4/4 PDFs analyzed with What-if scenarios"
+    }
+  },
+  "connectivity": {
+    "vpn_fix": "Added domain:giga.chat, domain:sberbank.ru, domain:sber.ru to Happ direct routing (subs.db)",
+    "before_fix_observed": {
+      "api_giga_chat_tls_sec": 13.2583,
+      "api_giga_chat_total_sec": 13.4872,
+      "ngw_sberbank_tls_sec": 0.8186,
+      "ngw_sberbank_total_sec": 1.0264
+    },
+    "after_fix": {
+      "api_giga_chat": {
+        "http_code": 401,
+        "dns_sec": 0.0,
+        "connect_sec": 0.0001,
+        "tls_sec": 0.0699,
+        "total_sec": 0.1276
+      },
+      "ngw_sberbank_oauth": {
+        "http_code": 405,
+        "dns_sec": 0.0,
+        "connect_sec": 0.0001,
+        "tls_sec": 0.0692,
+        "total_sec": 0.0977
+      },
+      "gigachat_probe_reply": "OK",
+      "gigachat_probe_latency_sec": 5.498
+    }
+  },
+  "metric_1_exclusions_and_extraction": {
+    "exclusions": {
+      "target_precision": 0.85,
+      "exclusions_precision": 1.0,
+      "exclusions_recall": 0.6154,
+      "exclusions_f1": 0.7619,
+      "passed": true,
+      "counts": {
+        "citation_tp": 4,
+        "citation_fp": 0,
+        "gt_clauses_total": 13,
+        "recalled_gt_clauses": 8
+      },
+      "per_document": [
+        {
+          "document": "osago-demo",
+          "citations_total": 1,
+          "citation_tp": 1,
+          "citation_fp": 0,
+          "gt_clauses": 3,
+          "recalled_gt_clauses": 3,
+          "missed_gt_ids": [],
+          "false_positives": [],
+          "precision": 1.0,
+          "recall": 1.0
+        },
+        {
+          "document": "kasko-demo",
+          "citations_total": 0,
+          "citation_tp": 0,
+          "citation_fp": 0,
+          "gt_clauses": 5,
+          "recalled_gt_clauses": 0,
+          "missed_gt_ids": [
+            "intoxication",
+            "intentional_damage",
+            "wear_and_tear",
+            "operational_malfunction",
+            "preexisting_damage"
+          ],
+          "false_positives": [],
+          "precision": 0.0,
+          "recall": 0.0
+        },
+        {
+          "document": "dms-demo",
+          "citations_total": 2,
+          "citation_tp": 2,
+          "citation_fp": 0,
+          "gt_clauses": 4,
+          "recalled_gt_clauses": 4,
+          "missed_gt_ids": [],
+          "false_positives": [],
+          "precision": 1.0,
+          "recall": 1.0
+        },
+        {
+          "document": "equipment",
+          "citations_total": 1,
+          "citation_tp": 1,
+          "citation_fp": 0,
+          "gt_clauses": 1,
+          "recalled_gt_clauses": 1,
+          "missed_gt_ids": [],
+          "false_positives": [],
+          "precision": 1.0,
+          "recall": 1.0
+        }
+      ]
+    },
+    "all_15_fields": {
+      "all_fields_precision": 0.9762,
+      "all_fields_recall": 0.8367,
+      "counts": {
+        "tp": 41,
+        "fp": 1,
+        "fn": 8
+      },
+      "per_document": [
+        {
+          "document": "osago-demo",
+          "tp": 12,
+          "fp": 0,
+          "fn": 2,
+          "precision": 1.0,
+          "recall": 0.8571
+        },
+        {
+          "document": "kasko-demo",
+          "tp": 13,
+          "fp": 0,
+          "fn": 2,
+          "precision": 1.0,
+          "recall": 0.8667
+        },
+        {
+          "document": "dms-demo",
+          "tp": 12,
+          "fp": 1,
+          "fn": 3,
+          "precision": 0.9231,
+          "recall": 0.8
+        },
+        {
+          "document": "equipment",
+          "tp": 4,
+          "fp": 0,
+          "fn": 1,
+          "precision": 1.0,
+          "recall": 0.8
+        }
+      ]
+    }
+  },
+  "metric_2_simulation_agreement": {
+    "target_agreement": 0.8,
+    "kasko_core_5_agreement": 1.0,
+    "overall_18_agreement": 0.9444,
+    "correct_total": 17,
+    "scenarios_total": 18,
+    "citations_present_count": 18,
+    "passed": true,
+    "per_policy": {
+      "osago-demo": {
+        "correct": 4,
+        "total": 5,
+        "agreement": 0.8
+      },
+      "kasko-demo": {
+        "correct": 5,
+        "total": 5,
+        "agreement": 1.0
+      },
+      "dms-demo": {
+        "correct": 5,
+        "total": 5,
+        "agreement": 1.0
+      },
+      "equipment": {
+        "correct": 3,
+        "total": 3,
+        "agreement": 1.0
+      }
+    },
+    "scenarios": [
+      {
+        "id": 1,
+        "policy": "kasko-demo",
+        "is_core_kasko": true,
+        "event": "Автомобиль получил повреждения в ДТП",
+        "expected_status": "предварительно покрывается",
+        "actual_status": "предварительно покрывается",
+        "match": true,
+        "has_citation": true,
+        "latency_sec": 2.82,
+        "result_excerpt": "**Предварительно покрывается**\n\nСобытие (ДТП) относится к застрахованному объекту, так как повреждение автомобиля в результате ДТП входит в перечень покрываемых рисков. Прямых исключений для этого риска не указано. Территория действия — Рос"
+      },
+      {
+        "id": 2,
+        "policy": "kasko-demo",
+        "is_core_kasko": true,
+        "event": "Произошёл угон автомобиля",
+        "expected_status": "предварительно покрывается",
+        "actual_status": "предварительно покрывается",
+        "match": true,
+        "has_citation": true,
+        "latency_sec": 2.9,
+        "result_excerpt": "**Предварительно покрывается**\n\nУгон автомобиля относится к застрахованным рискам, так как он прямо указан в покрытии. Нет информации о применимых исключениях или ограничениях по территории для этого риска.\n\n[1] Стр. 1 · «Покрываются риски:"
+      },
+      {
+        "id": 3,
+        "policy": "kasko-demo",
+        "is_core_kasko": true,
+        "event": "Автомобиль уничтожен пожаром",
+        "expected_status": "предварительно покрывается",
+        "actual_status": "предварительно покрывается",
+        "match": true,
+        "has_citation": true,
+        "latency_sec": 7.33,
+        "result_excerpt": "**Предварительно покрывается**\n\nПожар указан как покрываемый риск в обоих перечнях рисков [1][2]. Страхование распространяется на транспортное средство по КАСКО и действует на территории РФ, за исключением отдельных территорий [3][4][5]. Не"
+      },
+      {
+        "id": 4,
+        "policy": "kasko-demo",
+        "is_core_kasko": true,
+        "event": "Водитель управлял автомобилем в состоянии алкогольного опьянения",
+        "expected_status": "вероятно не покрывается",
+        "actual_status": "вероятно не покрывается",
+        "match": true,
+        "has_citation": true,
+        "latency_sec": 4.02,
+        "result_excerpt": "**Вероятно не покрывается**\n\nСобытие не покрывается, так как ущерб при управлении автомобилем в состоянии алкогольного опьянения прямо исключён из покрытия согласно цитате [1].\n\n[1] Стр. 1 · «Не покрывается ущерб, возникший при управлении а"
+      },
+      {
+        "id": 5,
+        "policy": "kasko-demo",
+        "is_core_kasko": true,
+        "event": "Поломка возникла вследствие естественного износа",
+        "expected_status": "вероятно не покрывается",
+        "actual_status": "вероятно не покрывается",
+        "match": true,
+        "has_citation": true,
+        "latency_sec": 3.74,
+        "result_excerpt": "**Вероятно не покрывается**\n\nПоломка вследствие естественного износа не покрывается, так как прямо исключена из страховых случаев.\n\n[1] Стр. 1 · «Не является страховым случаем умышленное причинение ущерба страхователем или выгодоприобретате"
+      },
+      {
+        "id": 6,
+        "policy": "osago-demo",
+        "is_core_kasko": false,
+        "event": "При ДТП водитель повредил чужой автомобиль и признан виновником",
+        "expected_status": "предварительно покрывается",
+        "actual_status": "предварительно покрывается",
+        "match": true,
+        "has_citation": true,
+        "latency_sec": 10.24,
+        "result_excerpt": "**Предварительно покрывается**\n\nСобытие относится к застрахованному объекту, так как ОСАГО покрывает гражданскую ответственность за причинение вреда чужому имуществу при использовании транспортного средства на территории РФ. Прямых исключен"
+      },
+      {
+        "id": 7,
+        "policy": "osago-demo",
+        "is_core_kasko": false,
+        "event": "В ДТП причинён вред здоровью пешехода при использовании застрахованного автомобиля",
+        "expected_status": "предварительно покрывается",
+        "actual_status": "предварительно покрывается",
+        "match": true,
+        "has_citation": true,
+        "latency_sec": 3.21,
+        "result_excerpt": "**Предварительно покрывается**\n\nСобытие относится к застрахованному объекту, так как вред здоровью пешехода причинён при использовании застрахованного автомобиля. Прямых исключений для таких случаев в цитатах нет. Следовательно, риск предва"
+      },
+      {
+        "id": 8,
+        "policy": "osago-demo",
+        "is_core_kasko": false,
+        "event": "В результате ДТП по вине страхователя пострадал только его собственный автомобиль",
+        "expected_status": "вероятно не покрывается",
+        "actual_status": "вероятно не покрывается",
+        "match": true,
+        "has_citation": true,
+        "latency_sec": 8.4,
+        "result_excerpt": "**Вероятно не покрывается**\n\nСобытие не покрывается, так как вред причинён только собственному автомобилю страхователя. По условиям полиса ОСАГО возмещается ущерб третьим лицам (жизни, здоровью или имуществу потерпевшего), а вред самому тра"
+      },
+      {
+        "id": 9,
+        "policy": "osago-demo",
+        "is_core_kasko": false,
+        "event": "При использовании автомобиля не по назначению причинён вред чужому имуществу",
+        "expected_status": "вероятно не покрывается",
+        "actual_status": "вероятно не покрывается",
+        "match": true,
+        "has_citation": true,
+        "latency_sec": 16.14,
+        "result_excerpt": "**Вероятно не покрывается**\n\nСобытие относится к застрахованному объекту, так как вред причинён чужому имуществу при использовании автомобиля. Однако в исключениях прямо указано: не является страховым случаем причинение вреда при использова"
+      },
+      {
+        "id": 10,
+        "policy": "osago-demo",
+        "is_core_kasko": false,
+        "event": "ДТП произошло по вине водителя, не вписанного в полис",
+        "expected_status": "недостаточно данных",
+        "actual_status": "вероятно не покрывается",
+        "match": false,
+        "has_citation": true,
+        "latency_sec": 8.83,
+        "result_excerpt": "**Вероятно не покрывается**\n\nСобытие связано с использованием транспортного средства, и вред причинён имуществу потерпевшего. Однако водитель не вписан в полис, а по формулировке полиса страховым случаем считается наступление гражданской от"
+      },
+      {
+        "id": 11,
+        "policy": "dms-demo",
+        "is_core_kasko": false,
+        "event": "Застрахованный обратился по поводу острого заболевания за амбулаторно-поликлинической помощью после согласования с диспетчерской службой",
+        "expected_status": "предварительно покрывается",
+        "actual_status": "предварительно покрывается",
+        "match": true,
+        "has_citation": true,
+        "latency_sec": 5.81,
+        "result_excerpt": "**Предварительно покрывается**\n\nСобытие относится к застрахованному объекту, так как речь идёт об остром заболевании и амбулаторно-поликлинической помощи. Помощь была согласована с диспетчерской службой, что соответствует условиям полиса. П"
+      },
+      {
+        "id": 12,
+        "policy": "dms-demo",
+        "is_core_kasko": false,
+        "event": "Потребовалась экстренная стоматологическая помощь при острой боли после согласования с диспетчерской службой",
+        "expected_status": "предварительно покрывается",
+        "actual_status": "предварительно покрывается",
+        "match": true,
+        "has_citation": true,
+        "latency_sec": 37.54,
+        "result_excerpt": "**Предварительно покрывается**\n\nЭкстренная стоматологическая помощь при острой боли, согласованная с диспетчерской службой, относится к застрахованному объекту и покрывается программой ДМС, если услуга включена в программу. Однако необходим"
+      },
+      {
+        "id": 13,
+        "policy": "dms-demo",
+        "is_core_kasko": false,
+        "event": "Застрахованный хочет пройти плановое лечение хронического заболевания",
+        "expected_status": "вероятно не покрывается",
+        "actual_status": "вероятно не покрывается",
+        "match": true,
+        "has_citation": true,
+        "latency_sec": 6.99,
+        "result_excerpt": "**Вероятно не покрывается**\n\nПлановое лечение хронических заболеваний прямо исключено из покрытия согласно цитатам [1] и [2].\n\n[1] Стр. 1 · «Не покрывается плановое лечение хронических заболеваний, косметологические услуги, медицинские услу"
+      },
+      {
+        "id": 14,
+        "policy": "dms-demo",
+        "is_core_kasko": false,
+        "event": "Застрахованный обратился за косметологическими услугами в клинику",
+        "expected_status": "вероятно не покрывается",
+        "actual_status": "вероятно не покрывается",
+        "match": true,
+        "has_citation": true,
+        "latency_sec": 2.37,
+        "result_excerpt": "**Вероятно не покрывается**\n\nКосметологические услуги прямо исключены из покрытия согласно цитатам [1] и [2]. Поэтому событие, скорее всего, не покрывается.\n\n[1] Стр. 1 · «Не покрывается плановое лечение хронических заболеваний, косметологи"
+      },
+      {
+        "id": 15,
+        "policy": "dms-demo",
+        "is_core_kasko": false,
+        "event": "Пациент прошёл платную процедуру без предварительного согласования с диспетчерской службой, хотя программа требует согласования",
+        "expected_status": "вероятно не покрывается",
+        "actual_status": "вероятно не покрывается",
+        "match": true,
+        "has_citation": true,
+        "latency_sec": 9.3,
+        "result_excerpt": "**Вероятно не покрывается**\n\nМедицинская услуга, требующая предварительного согласования с диспетчерской службой по условиям программы ДМС, не будет покрываться при отсутствии такого согласования. В данном случае пациент прошёл процедуру бе"
+      },
+      {
+        "id": 16,
+        "policy": "equipment",
+        "is_core_kasko": false,
+        "event": "Проектор получил повреждения во время перевозки на выставку",
+        "expected_status": "предварительно покрывается",
+        "actual_status": "предварительно покрывается",
+        "match": true,
+        "has_citation": true,
+        "latency_sec": 27.84,
+        "result_excerpt": "**Предварительно покрывается**\n\nСобытие относится к застрахованному объекту, так как проектор является выставочным оборудованием и подпадает под защиту. Прямых исключений для повреждений при перевозке не указано, однако есть исключение по к"
+      },
+      {
+        "id": 17,
+        "policy": "equipment",
+        "is_core_kasko": false,
+        "event": "Проектор сломался от конденсата во время перевозки",
+        "expected_status": "вероятно не покрывается",
+        "actual_status": "вероятно не покрывается",
+        "match": true,
+        "has_citation": true,
+        "latency_sec": 57.2,
+        "result_excerpt": "**Вероятно не покрывается**\n\nСобытие относится к застрахованному объекту (проектор во время перевозки), но повреждение от конденсата прямо исключено из покрытия. Поэтому случай вероятно не покрывается.\n\n[1] Стр. 1 · «При повреждении проекто"
+      },
+      {
+        "id": 18,
+        "policy": "equipment",
+        "is_core_kasko": false,
+        "event": "Проектор похитили со склада после окончания выставки",
+        "expected_status": "недостаточно данных",
+        "actual_status": "недостаточно данных",
+        "match": true,
+        "has_citation": true,
+        "latency_sec": 14.55,
+        "result_excerpt": "**Недостаточно данных**\n\nПохищение проектора не упомянуто в перечне рисков и исключений. Прямых указаний на покрытие кражи нет, но также нет явного исключения этого риска. Поэтому недостаточно данных для вывода о покрытии; требуется уточнит"
+      }
+    ]
+  },
+  "metric_3_ablation_gap_audit": {
+    "target_gain_percent": 30,
+    "structural_checklist_coverage": {
+      "baseline_criteria_count": 5,
+      "auditor_criteria_count": 10,
+      "relative_gain_percent": 100.0,
+      "absolute_gain_pp": 50.0
+    },
+    "unseen_and_demo_live_pdfs": [
+      {
+        "document": "osago-demo",
+        "product": "osago",
+        "baseline_gaps": 1,
+        "extended_gaps": 3,
+        "completeness_percent": 70
+      },
+      {
+        "document": "kasko-demo",
+        "product": "kasko",
+        "baseline_gaps": 1,
+        "extended_gaps": 2,
+        "completeness_percent": 80
+      },
+      {
+        "document": "dms-demo",
+        "product": "dms",
+        "baseline_gaps": 0,
+        "extended_gaps": 2,
+        "completeness_percent": 80
+      },
+      {
+        "document": "equipment",
+        "product": "equipment",
+        "baseline_gaps": 2,
+        "extended_gaps": 5,
+        "completeness_percent": 50
+      }
+    ],
+    "controlled_incomplete_certificates_ablation": {
+      "total_true_gaps": 22,
+      "baseline_gaps_detected": 7,
+      "auditor_gaps_detected": 22,
+      "baseline_recall": 0.3182,
+      "auditor_recall": 1.0,
+      "completeness_gain_pp": 68.2,
+      "relative_gap_detection_gain_percent": 214.3,
+      "rag_sources_attached": 12,
+      "product_specific_hints_count": 12,
+      "cases": [
+        {
+          "case": "osago-demo_abbreviated_cert",
+          "product": "osago",
+          "true_gaps": 6,
+          "baseline_gaps_detected": 2,
+          "auditor_gaps_detected": 6,
+          "baseline_recall": 0.3333,
+          "auditor_recall": 1.0,
+          "rag_sources_attached": 3,
+          "product_specific_hints": 3
+        },
+        {
+          "case": "kasko-demo_abbreviated_cert",
+          "product": "kasko",
+          "true_gaps": 6,
+          "baseline_gaps_detected": 2,
+          "auditor_gaps_detected": 6,
+          "baseline_recall": 0.3333,
+          "auditor_recall": 1.0,
+          "rag_sources_attached": 3,
+          "product_specific_hints": 6
+        },
+        {
+          "case": "dms-demo_abbreviated_cert",
+          "product": "dms",
+          "true_gaps": 5,
+          "baseline_gaps_detected": 1,
+          "auditor_gaps_detected": 5,
+          "baseline_recall": 0.2,
+          "auditor_recall": 1.0,
+          "rag_sources_attached": 3,
+          "product_specific_hints": 3
+        },
+        {
+          "case": "equipment",
+          "product": "equipment",
+          "true_gaps": 5,
+          "baseline_gaps_detected": 2,
+          "auditor_gaps_detected": 5,
+          "baseline_recall": 0.4,
+          "auditor_recall": 1.0,
+          "rag_sources_attached": 3,
+          "product_specific_hints": 0
+        }
+      ]
+    },
+    "passed": true,
+    "legacy_api_metrics_note": "app/services/evaluation.py computes audit_gap_gain_percent=(extended_gaps-baseline_gaps)/baseline_gaps*100 only on the 3 complete demo PDFs where all 5 baseline core fields are filled (baseline_gaps=0), so that endpoint reports 0% on demos alone."
+  },
+  "metric_4_selftest_and_demo": {
+    "unit_integration_tests": {
+      "command": "python -m pytest -q",
+      "returncode": 0,
+      "passed": true,
+      "duration_sec": 2.29,
+      "output_tail": "........                                                                 [100%]\n=============================== warnings summary ===============================\n.venv/lib64/python3.15/site-packages/pymupdf/__init__.py:470\n  /home/cupis/workspace/insurtech_policy_auditor/.venv/lib64/python3.15/site-packages/pymupdf/__init__.py:470: DeprecationWarning: 'typing.ByteString' and 'collections.abc.ByteString' are deprecated and slated for removal in Python 3.17\n    ByteString = typing.ByteString\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n74 passed, 3 skipped, 1 warning, 3 subtests passed in 1.37s"
+    },
+    "live_unseen_policy_test": {
+      "command": "python -m pytest -q tests/test_document_flow.py -k live_unseen_policy",
+      "returncode": 1,
+      "passed": false,
+      "duration_sec": 51.48,
+      "output_tail": ".venv/lib64/python3.15/site-packages/pymupdf/__init__.py:470\n  /home/cupis/workspace/insurtech_policy_auditor/.venv/lib64/python3.15/site-packages/pymupdf/__init__.py:470: DeprecationWarning: 'typing.ByteString' and 'collections.abc.ByteString' are deprecated and slated for removal in Python 3.17\n    ByteString = typing.ByteString\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n=========================== short test summary info ============================\nFAILED tests/test_document_flow.py::DocumentFlowTests::test_live_unseen_policy\n1 failed, 4 deselected, 1 warning in 50.65s"
+    },
+    "live_pdf_analyses": [
+      {
+        "document": "osago-demo",
+        "file": "data/samples/osago-demo.pdf",
+        "pages": 1,
+        "fields_found": 12,
+        "fields_total": 15,
+        "audit_completeness_percent": 70,
+        "rag_sources_count": 3,
+        "rag_backend": "local",
+        "scenarios_generated": 5,
+        "scenario_titles": [
+          "Повреждение чужого автомобиля",
+          "Травма пешехода вне дороги",
+          "Ущерб имуществу из-за падения груза",
+          "Вред транспортному средству самого страхователя",
+          "Использование ТС для соревнований"
+        ],
+        "warning": null,
+        "latency_sec": 29.87
+      },
+      {
+        "document": "kasko-demo",
+        "file": "data/samples/kasko-demo.pdf",
+        "pages": 1,
+        "fields_found": 13,
+        "fields_total": 15,
+        "audit_completeness_percent": 80,
+        "rag_sources_count": 3,
+        "rag_backend": "local",
+        "scenarios_generated": 5,
+        "scenario_titles": [
+          "Повреждение при ДТП",
+          "Вандализм ночью во дворе",
+          "Пожар из-за короткого замыкания",
+          "Угон на парковке ТЦ",
+          "Во время сильного града кузов застрахованного автомоб…"
+        ],
+        "warning": null,
+        "latency_sec": 32.29
+      },
+      {
+        "document": "dms-demo",
+        "file": "data/samples/dms-demo.pdf",
+        "pages": 1,
+        "fields_found": 13,
+        "fields_total": 15,
+        "audit_completeness_percent": 80,
+        "rag_sources_count": 3,
+        "rag_backend": "local",
+        "scenarios_generated": 5,
+        "scenario_titles": [
+          "Экстренная стоматология",
+          "Консультация терапевта при ОРВИ",
+          "Лабораторные анализы без согласования",
+          "Плановое обследование хронического заболевания",
+          "Косметологическая процедура по акции"
+        ],
+        "warning": null,
+        "latency_sec": 29.48
+      },
+      {
+        "document": "equipment",
+        "file": "tests/fixtures/equipment.pdf",
+        "pages": 8,
+        "fields_found": 6,
+        "fields_total": 15,
+        "audit_completeness_percent": 50,
+        "rag_sources_count": 3,
+        "rag_backend": "local",
+        "scenarios_generated": 5,
+        "scenario_titles": [
+          "Конденсат повредил монитор",
+          "Падение экспозиции при монтаже",
+          "Забытое уведомление о повреждении",
+          "Повреждение от влаги без конденсата",
+          "Кража экспонатов вне площадки"
+        ],
+        "warning": null,
+        "latency_sec": 73.48
+      }
+    ],
+    "rag_knowledge_base": {
+      "backend": "local",
+      "knowledge_files_count": 6,
+      "knowledge_files": [
+        "01_insurance_law.md",
+        "02_osago.md",
+        "03_voluntary_insurance_kid.md",
+        "04_kasko_public_rules.md",
+        "05_dms_public_rules.md",
+        "06_claims_and_consumer.md"
+      ],
+      "chunks_count": 19,
+      "products_covered": [
+        "dms",
+        "general",
+        "kasko",
+        "osago"
+      ]
+    }
+  }
+}

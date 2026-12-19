@@ -37,3 +37,19 @@ def test_startup_probe_reports_api_failure_and_keeps_app_available(monkeypatch):
     assert main.app.state.gigachat_probe['status'] == 'unavailable'
     assert main.app.state.gigachat_probe['available'] is False
     assert 'connection refused' in main.app.state.gigachat_probe['message']
+
+
+def test_startup_probe_uses_exception_class_when_message_is_empty(monkeypatch):
+    import httpx
+
+    class FakeClient:
+        configured = True
+
+        async def probe(self):
+            raise httpx.ReadTimeout('')
+
+    monkeypatch.setattr(main, 'llm_client', FakeClient())
+    asyncio.run(main.probe_gigachat_on_startup())
+    assert main.app.state.gigachat_probe['status'] == 'unavailable'
+    assert main.app.state.gigachat_probe['available'] is False
+    assert main.app.state.gigachat_probe['message'] == 'ReadTimeout'

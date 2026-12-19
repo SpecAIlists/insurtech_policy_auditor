@@ -22,6 +22,12 @@ from app.services.comparison import recommend
 from app.services.evaluation import run_metrics
 from app.services.gigachat import GigaChatClient, GigaChatError
 from app.services.pdf_parser import PDFParseError, read_pages
+from app.services.sample_mocks import (
+    answer_sample,
+    build_sample_analysis,
+    build_sample_comparison,
+    simulate_sample,
+)
 from app.services.simulations import default_scenario_items
 from app.services.workflow import PolicyWorkflow
 
@@ -156,7 +162,7 @@ async def probe_gigachat_on_startup(application: FastAPI | None = None) -> None:
         }
         logger.info("GigaChat startup probe succeeded")
     except Exception as exc:
-        message = str(exc)[:350]
+        message = (str(exc).strip() or type(exc).__name__)[:350]
         target_app.state.gigachat_probe = {
             "status": "unavailable",
             "available": False,
@@ -202,8 +208,13 @@ async def download_sample(sample_id: str):
 async def analyze_sample(sample_id: str):
     if sample_id not in SAMPLE_META:
         raise HTTPException(status_code=404, detail='Образец не найден')
-    path = _sample_path(sample_id)
-    return await _run_analysis(path.read_bytes(), f"{path.name} (учебный образец)")
+    result = build_sample_analysis(sample_id)
+    analysis_id = str(uuid.uuid4())
+    result["analysis_id"] = analysis_id
+    ANALYSES[analysis_id] = result
+    while len(ANALYSES) > 50:
+        ANALYSES.pop(next(iter(ANALYSES)))
+    return {key: value for key, value in result.items() if key != 'pages'}
 
 
 async def _upload(file: UploadFile) -> bytes:
@@ -241,18 +252,25 @@ async def compare(payload: CompareRequest):
         if key in seen_pages:
             raise HTTPException(status_code=422, detail='Текст полисов совпадает. Выберите другой документ.')
         seen_pages.add(key)
+    mock_comparison = build_sample_comparison(analyses)
+    if mock_comparison is not None:
+        return mock_comparison
     return await recommend(analyses, workflow.gigachat)
 
 
 @app.post('/api/simulate')
 async def simulate(payload: SimulateRequest):
     analysis = _get_analysis(payload.analysis_id)
+    if analysis.get("is_mock") and analysis.get("sample_id"):
+        return simulate_sample(analysis["sample_id"], payload.event)
     return await workflow.answer(analysis['pages'], payload.event, simulation=True, fields=analysis['fields'])
 
 
 @app.post('/api/ask')
 async def ask(payload: AskRequest):
     analysis = _get_analysis(payload.analysis_id)
+    if analysis.get("is_mock") and analysis.get("sample_id"):
+        return answer_sample(analysis["sample_id"], payload.question)
     return await workflow.answer(analysis['pages'], payload.question, fields=analysis['fields'])
 
 

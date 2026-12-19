@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <title>{{ app_name }}</title>
-  <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}?v=20261218-2">
+  <link rel="stylesheet" href="{{ url_for('static', path='/style.css') }}?v=20261218-5">
 </head>
 <body>
   <header class="topbar">
@@ -90,6 +90,17 @@
             </article>
             {% endfor %}
           </div>
+          <div class="demo-compare-bar">
+            <div class="demo-compare-copy">
+              <span class="demo-compare-badge">ОФЛАЙН-ДЕМО · ГОТОВЫЕ ДАННЫЕ</span>
+              <strong>Мгновенное сравнение готовых примеров</strong>
+              <p>Откройте готовое сопоставление полисов без ожидания и независимо от доступности GigaChat.</p>
+            </div>
+            <div class="demo-compare-actions">
+              <button type="button" class="primary-button demo-compare-btn" data-compare-samples="osago-demo,kasko-demo">Сравнить ОСАГО и КАСКО <span>→</span></button>
+              <button type="button" class="secondary-button demo-compare-btn" data-compare-samples="osago-demo,kasko-demo,dms-demo">Сравнить все 3 примера</button>
+            </div>
+          </div>
         </section>
 
         <section class="results" id="results" hidden aria-live="polite">
@@ -99,10 +110,13 @@
             <a href="#simulation">Что если… ↓</a>
           </nav>
           <section class="panel comparison-panel" id="comparison" hidden>
-            <div class="section-heading compact"><div><div class="step-label">СРАВНЕНИЕ</div><h2>Чем отличаются полисы</h2></div></div>
+            <div class="section-heading compact">
+              <div><div class="step-label">СРАВНЕНИЕ</div><h2>Чем отличаются полисы</h2></div>
+              <span class="compare-mode-badge" id="compareModeBadge" hidden>Готовые примеры · без GigaChat</span>
+            </div>
             <div id="pairNames" class="compare-columns"></div>
             <section class="recommendations">
-              <h3>Рекомендации GigaChat</h3>
+              <h3 id="recommendationHeading">Рекомендации GigaChat</h3>
               <div id="recommendationText" role="status"></div>
               <button class="secondary-button" id="retryRecommendation" hidden>Повторить запрос</button>
             </section>
@@ -191,6 +205,6 @@
     </section>
     <footer><span>полис<span class="footer-dot">.</span>понятно</span><span>Учебный прототип · Версия {{ request.app.version }}</span><a href="#start">Наверх ↑</a></footer>
   </main>
-  <script src="{{ url_for('static', path='/app.js') }}?v=20261218-2" defer></script>
+  <script src="{{ url_for('static', path='/app.js') }}?v=20261218-5" defer></script>
 </body>
 </html>

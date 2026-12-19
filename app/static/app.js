@@ -305,6 +305,17 @@ async function analyze(inputs) {
 document.querySelectorAll('.analyze-sample').forEach(button => {
   button.onclick = () => analyze([{sample: button.dataset.id, name: button.querySelector('.sample-type').textContent}]);
 });
+document.querySelectorAll('.demo-compare-btn').forEach(button => {
+  button.onclick = () => {
+    const ids = (button.dataset.compareSamples || '').split(',').map(s => s.trim()).filter(Boolean);
+    if (ids.length < 2) return;
+    const inputs = ids.map(id => {
+      const card = document.querySelector(`.analyze-sample[data-id="${id}"]`);
+      return {sample: id, name: card?.querySelector('.sample-type')?.textContent || id};
+    });
+    analyze(inputs);
+  };
+});
 $('pdfInput').onchange = e => {
   const files = Array.from(e.target.files);
   e.target.value = '';
@@ -332,6 +343,38 @@ const comparisonKeys = ['insurance_type', 'premium', 'insurance_sum', 'deductibl
   'exclusions', 'term', 'territory', 'claim_deadline', 'claim_procedure', 'documents',
   'insured', 'insurer', 'policyholder', 'policy_number'];
 
+const keyComparisonFields = new Set(['premium', 'insurance_sum', 'deductible', 'covered_risks', 'exclusions']);
+
+function shortKpi(field, fallback = 'Не указано') {
+  if (!field || !field.value) return fallback;
+  const raw = Array.isArray(field.value) ? field.value[0] : String(field.value);
+  const clean = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return fallback;
+  return clean.length > 52 ? clean.slice(0, 49).trimEnd() + '…' : clean;
+}
+
+function policyShortType(policy) {
+  const sid = policy?.sample_id || '';
+  if (sid === 'osago-demo') return 'ОСАГО';
+  if (sid === 'kasko-demo') return 'КАСКО';
+  if (sid === 'dms-demo') return 'ДМС';
+  const raw = String(policy?.fields?.insurance_type?.value || '');
+  const upper = raw.toUpperCase();
+  if (upper.includes('ОСАГО')) return 'ОСАГО';
+  if (upper.includes('КАСКО')) return 'КАСКО';
+  if (upper.includes('ДМС')) return 'ДМС';
+  return '';
+}
+
+function formatCellValue(item, missing) {
+  if (!item) return `<div class="field-value">${escapeHtml(missing)}</div>`;
+  if (Array.isArray(item.value)) {
+    const items = item.value.map(v => `<li>${escapeHtml(v)}</li>`).join('');
+    return `<ul class="compare-bullets">${items}</ul>`;
+  }
+  return `<div class="field-value">${escapeHtml(asText(item.value))}</div>`;
+}
+
 function renderRows() {
   const colsStyle = `--cols:${slots.length}`;
   const rows = comparisonKeys.map(key => {
@@ -341,9 +384,15 @@ function renderRows() {
     if (!different && $('onlyDifferences').checked) return '';
     const cells = items.map((item, i) => {
       const missing = slots[i].skipped_pages?.length ? 'Не найдено в проверенной части' : 'Не найдено в тексте';
-      return `<div class="policy-cell"><b>${i + 1}</b><div class="field-value">${escapeHtml(item ? asText(item.value) : missing)}</div>${evidenceHtml(item?.evidence)}</div>`;
+      return `<div class="policy-cell policy-cell--col-${i}${item ? '' : ' policy-cell--missing'}"><b>${i + 1}</b>${formatCellValue(item, missing)}${evidenceHtml(item?.evidence)}</div>`;
     });
-    return `<article class="compare-row"><h4>${labels[key]}</h4><div class="compare-columns" style="${colsStyle}">${cells.join('')}</div></article>`;
+    const rowClasses = ['compare-row'];
+    if (keyComparisonFields.has(key)) rowClasses.push('compare-row--key');
+    if (different) rowClasses.push('compare-row--diff');
+    const diffPill = slots.length > 1
+      ? `<span class="diff-pill ${different ? 'is-diff' : 'is-same'}">${different ? 'Отличается' : 'Совпадает'}</span>`
+      : '';
+    return `<article class="${rowClasses.join(' ')}"><div class="compare-row-head"><h4>${labels[key]}</h4>${diffPill}</div><div class="compare-columns" style="${colsStyle}">${cells.join('')}</div></article>`;
   });
   $('comparisonRows').innerHTML = rows.join('') || '<p>Различий в извлечённых значениях нет.</p>';
 }
@@ -354,16 +403,68 @@ async function getRecommendations() {
   const ids = slots.map(p => p.analysis_id);
   recommendationKey = ids.join('/');
   $('retryRecommendation').hidden = true;
+  $('compareModeBadge').hidden = true;
+  $('recommendationHeading').textContent = 'Рекомендации GigaChat';
   setBusy(true);
   showActionPending(box, 'Сопоставляем условия полисов…');
   try {
     const data = await post('/api/compare', {analysis_ids: ids});
-    const advice = data.policies.map((p, i) => `<div><b>${policyLabel(i)}</b>
-      <p>${escapeHtml(p.advice)}</p>${evidenceHtml(p.citations.join('\n\n'))}</div>`);
-    box.innerHTML = `<p>${escapeHtml(data.summary)}</p>
-      <div class="compare-columns advice" style="--cols:${slots.length}">${advice.join('')}</div>
-      <p><b>Что уточнить</b> · ${escapeHtml(data.check)}</p>
-      ${data.warnings.map(w => `<p class="ai-warning">${escapeHtml(w)}</p>`).join('')}`;
+    $('compareModeBadge').hidden = !data.is_mock;
+    $('recommendationHeading').textContent = data.is_mock ? 'Наглядное сравнение и выводы' : 'Рекомендации GigaChat';
+
+    if (data.headline || data.highlights?.length) {
+      const relPill = data.relationship ? `<span class="compare-rel-pill">${escapeHtml(data.relationship)}</span>` : '';
+      const headlineHtml = data.headline ? `<p class="compare-headline">${escapeHtml(data.headline)}</p>` : '';
+      const highlightsHtml = data.highlights?.length
+        ? `<div class="compare-highlights">${data.highlights.map(h =>
+            `<article class="compare-highlight-card accent-${escapeHtml(h.accent || 'emerald')}">
+              <span class="highlight-label">${escapeHtml(h.label)}</span>
+              <p>${escapeHtml(h.text)}</p>
+            </article>`
+          ).join('')}</div>`
+        : '';
+      const adviceCards = data.policies.map((p, i) => {
+        const kpiRow = (p.price_label || p.limit_label || p.deductible_label)
+          ? `<div class="advice-kpis">
+              ${p.price_label ? `<span>${escapeHtml(p.price_label)}</span>` : ''}
+              ${p.limit_label ? `<span>${escapeHtml(p.limit_label)}</span>` : ''}
+              ${p.deductible_label ? `<span>${escapeHtml(p.deductible_label)}</span>` : ''}
+            </div>`
+          : '';
+        const pros = (p.strengths || []).length
+          ? `<ul class="advice-list advice-list--pros">${p.strengths.map(s => `<li>${escapeHtml(s)}</li>`).join('')}</ul>`
+          : '';
+        const cons = (p.watchouts || []).length
+          ? `<ul class="advice-list advice-list--cons">${p.watchouts.map(s => `<li>${escapeHtml(s)}</li>`).join('')}</ul>`
+          : '';
+        const bestFor = p.best_for
+          ? `<div class="advice-best-for"><b>Когда выручит:</b> ${escapeHtml(p.best_for)}</div>`
+          : '';
+        return `<article class="advice-card advice-card--col-${i}">
+          <div class="advice-card-head">
+            <span class="advice-card-num">${policyLabel(i)}</span>
+            ${p.tag ? `<span class="advice-card-tag">${escapeHtml(p.tag)}</span>` : ''}
+          </div>
+          ${p.title ? `<h4 class="advice-card-title">${escapeHtml(p.title)}</h4>` : ''}
+          ${kpiRow}
+          <p class="advice-summary">${escapeHtml(p.advice)}</p>
+          ${pros}${cons}${bestFor}
+          ${evidenceHtml((p.citations || []).join('\n\n'))}
+        </article>`;
+      });
+      box.innerHTML = `<div class="compare-hero-summary">${relPill}${headlineHtml}<p>${escapeHtml(data.summary)}</p></div>
+        ${highlightsHtml}
+        <div class="compare-columns advice" style="--cols:${slots.length}">${adviceCards.join('')}</div>
+        <div class="compare-check-box"><b>Что уточнить перед выбором:</b> ${escapeHtml(data.check)}</div>
+        ${(data.warnings || []).map(w => `<p class="ai-warning">${escapeHtml(w)}</p>`).join('')}`;
+    } else {
+      const advice = data.policies.map((p, i) => `<div><b>${policyLabel(i)}</b>
+        <p>${escapeHtml(p.advice)}</p>${evidenceHtml(p.citations.join('\n\n'))}</div>`);
+      box.innerHTML = `<p>${escapeHtml(data.summary)}</p>
+        <div class="compare-columns advice" style="--cols:${slots.length}">${advice.join('')}</div>
+        <p><b>Что уточнить</b> · ${escapeHtml(data.check)}</p>
+        ${data.warnings.map(w => `<p class="ai-warning">${escapeHtml(w)}</p>`).join('')}`;
+    }
   } catch (error) {
     box.textContent = error.message;
     $('retryRecommendation').hidden = error.status === 422 || error.status === 404;
@@ -377,17 +478,42 @@ $('retryRecommendation').onclick = getRecommendations;
 function renderComparison() {
   const pairNames = $('pairNames');
   pairNames.style.setProperty('--cols', String(slots.length));
-  pairNames.innerHTML = slots.map((p, i) => `<div><b>${escapeHtml(policyName(i))}</b>
-    ${p.ai_warning ? `<p class="ai-warning">${escapeHtml(p.ai_warning)}</p>` : ''}</div>`).join('');
+  pairNames.innerHTML = slots.map((p, i) => {
+    const tag = policyShortType(p);
+    const fields = p.fields || {};
+    return `<article class="compare-policy-card compare-policy-card--col-${i}">
+      <div class="compare-policy-top">
+        <span class="compare-policy-slot">${policyLabel(i)}</span>
+        ${tag ? `<span class="compare-policy-type">${escapeHtml(tag)}</span>` : ''}
+      </div>
+      <b>${escapeHtml(policyName(i))}</b>
+      <div class="policy-kpi-grid">
+        <div class="policy-kpi"><span>Премия</span><strong>${escapeHtml(shortKpi(fields.premium))}</strong></div>
+        <div class="policy-kpi"><span>Лимит</span><strong>${escapeHtml(shortKpi(fields.insurance_sum))}</strong></div>
+        <div class="policy-kpi"><span>Франшиза</span><strong>${escapeHtml(shortKpi(fields.deductible))}</strong></div>
+      </div>
+      ${p.ai_warning ? `<p class="ai-warning">${escapeHtml(p.ai_warning)}</p>` : ''}
+      <button type="button" class="policy-card-link" data-open-policy="${i}">Полный разбор →</button>
+    </article>`;
+  }).join('');
   renderRows();
   if (slots.map(p => p.analysis_id).join('/') !== recommendationKey) getRecommendations();
 }
+
+$('pairNames').addEventListener('click', e => {
+  const btn = e.target.closest('[data-open-policy]');
+  if (btn && !busy) showView(btn.dataset.openPolicy);
+});
 
 function renderAnalysis(data) {
   $('resultTitle').textContent = data.file_name || 'Полис разобран';
   $('resultMeta').textContent = `${data.page_count ? data.page_count + ' стр. · ' : ''}извлечено ${Object.values(data.fields || {}).filter(Boolean).length} из ${Object.keys(data.fields || {}).length} типов условий`;
   const partial = Boolean(data.skipped_pages?.length);
-  $('aiBadge').textContent = partial ? 'Частичный разбор' : 'ИИ-анализ выполнен';
+  const badge = $('aiBadge');
+  badge.classList.toggle('local', Boolean(data.is_mock && !partial));
+  badge.textContent = partial
+    ? 'Частичный разбор'
+    : (data.is_mock ? 'Готовый пример · демо-данные' : 'ИИ-анализ выполнен');
   const warning = $('aiWarning');
   warning.hidden = !data.ai_warning;
   warning.textContent = data.ai_warning || '';
@@ -398,14 +524,32 @@ function renderAnalysis(data) {
   const exclPanel = $('exclusionsPanel');
   const exclList = $('exclusionsList');
   if (exclField && (exclField.citations?.length || exclField.value)) {
-    const items = exclField.citations?.length
+    const rawItems = exclField.citations?.length
       ? exclField.citations.map(c => ({pages: c.pages || [], text: c.value || c.quote || ''})).filter(x => x.text)
       : [{pages: [], text: asText(exclField.value)}];
-    exclList.innerHTML = items.map(item => {
-      const pageBadge = item.pages.length ? `<span class="exclusion-page">Стр. ${escapeHtml(item.pages.join(', '))}</span>` : '';
-      return `<div class="exclusion-item">${pageBadge}<p>${escapeHtml(item.text)}</p></div>`;
+    const deduped = [];
+    const byText = new Map();
+    for (const item of rawItems) {
+      const normalized = String(item.text || '').trim();
+      if (!normalized) continue;
+      const existing = byText.get(normalized);
+      if (existing) {
+        for (const p of item.pages || []) {
+          if (!existing.pages.includes(p)) existing.pages.push(p);
+        }
+      } else {
+        const entry = {pages: [...(item.pages || [])], text: normalized};
+        byText.set(normalized, entry);
+        deduped.push(entry);
+      }
+    }
+    exclList.innerHTML = deduped.map(item => {
+      const pageHead = item.pages.length
+        ? `<div class="exclusion-item-head"><span class="exclusion-page">Стр. ${escapeHtml(item.pages.join(', '))}</span></div>`
+        : '';
+      return `<article class="exclusion-item">${pageHead}<p class="exclusion-text">${escapeHtml(item.text)}</p></article>`;
     }).join('');
-    exclPanel.hidden = items.length === 0;
+    exclPanel.hidden = deduped.length === 0;
   } else {
     exclList.innerHTML = '';
     exclPanel.hidden = true;
@@ -691,16 +835,24 @@ $('askForm').addEventListener('submit', async (event) => {
 async function loadStatus() {
   const warning = $('startupWarning');
   try {
-    const data = await fetchJson('/api/health');
+    let data = await fetchJson('/api/health');
+    if (data.gigachat_configured && data.gigachat_probe?.status === 'unavailable') {
+      try {
+        data = await fetchJson('/api/health?refresh=true');
+      } catch (_) {
+        // Keep the initial health payload if the live refresh request fails.
+      }
+    }
     if (data.gigachat_available) {
       warning.hidden = true;
       warning.textContent = '';
     } else if (!data.gigachat_configured) {
       warning.hidden = false;
-      warning.textContent = 'Для разбора PDF задайте GIGACHAT_API_KEY в файле .env и перезапустите сервис.';
+      warning.textContent = 'Для разбора своих PDF задайте GIGACHAT_API_KEY в файле .env и перезапустите сервис. Готовые примеры и их сравнение ниже работают сразу без подключения к GigaChat.';
     } else if (data.gigachat_probe?.status === 'unavailable') {
+      const reason = data.gigachat_probe?.message ? ` (${data.gigachat_probe.message})` : '';
       warning.hidden = false;
-      warning.textContent = 'При запуске GigaChat не ответил. Проверьте настройки подключения и повторите разбор.';
+      warning.textContent = `При запуске GigaChat не ответил${reason}. Готовые примеры и их сравнение ниже работают сразу без подключения к GigaChat.`;
     } else {
       warning.hidden = true;
     }
